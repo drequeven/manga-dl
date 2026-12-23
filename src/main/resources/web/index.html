@@ -1,0 +1,1955 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Futon Web Catalog, Reader &amp; Downloader</title>
+  <style>
+    :root {
+      --bg: #0f1117;
+      --surface: #181b24;
+      --surface2: #222634;
+      --border: #2e3345;
+      --text: #eef1f7;
+      --muted: #98a2b3;
+      --primary: #7c5cff;
+      --primary-hover: #9175ff;
+      --success: #22c55e;
+      --danger: #ef4444;
+      --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding-bottom: 84px;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: rgba(15, 17, 23, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 16px;
+      justify-content: space-between;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 18px;
+      letter-spacing: -0.3px;
+    }
+    .brand span.dot {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: var(--primary);
+      display: inline-block;
+    }
+    nav {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .tab-btn {
+      background: var(--surface);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      padding: 8px 16px;
+      border-radius: 999px;
+      cursor: pointer;
+      font-size: 14px;
+      font-weight: 500;
+      transition: all 0.15s;
+    }
+    .tab-btn:hover { color: var(--text); border-color: var(--primary); }
+    .tab-btn.active {
+      background: var(--primary);
+      color: #fff;
+      border-color: var(--primary);
+    }
+    .badge {
+      background: rgba(255,255,255,0.2);
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 12px;
+      margin-left: 6px;
+    }
+    main {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 24px;
+    }
+    .panel { display: none; }
+    .panel.active { display: block; }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 18px;
+      align-items: center;
+    }
+    input[type="text"], select {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-size: 14px;
+      outline: none;
+    }
+    input[type="text"]:focus, select:focus {
+      border-color: var(--primary);
+    }
+    .grow { flex: 1; min-width: 220px; }
+    .btn {
+      background: var(--primary);
+      color: #fff;
+      border: none;
+      border-radius: 10px;
+      padding: 10px 16px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .btn:hover { background: var(--primary-hover); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-secondary {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+    .btn-secondary:hover { background: #2b3042; }
+    .btn-sm { padding: 5px 10px; font-size: 12px; border-radius: 7px; }
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 18px;
+    }
+    .chip {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .chip.active {
+      background: rgba(124, 92, 255, 0.2);
+      border-color: var(--primary);
+      color: #fff;
+    }
+    .dropzone {
+      border: 2px dashed var(--border);
+      border-radius: 14px;
+      padding: 24px;
+      text-align: center;
+      background: var(--surface);
+      margin-bottom: 20px;
+      transition: border-color 0.15s, background 0.15s;
+      cursor: pointer;
+    }
+    .dropzone.dragover {
+      border-color: var(--primary);
+      background: rgba(124, 92, 255, 0.08);
+    }
+    .dropzone p { color: var(--muted); margin-top: 6px; font-size: 13px; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--surface);
+      border: 2px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      cursor: pointer;
+      transition: transform 0.15s, border-color 0.15s;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+    .card:hover {
+      transform: translateY(-3px);
+      border-color: var(--primary);
+    }
+    .card.selected {
+      border-color: var(--success);
+      box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.25);
+    }
+    .cover-wrap {
+      aspect-ratio: 3 / 4;
+      background: var(--surface2);
+      position: relative;
+      overflow: hidden;
+    }
+    .cover-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .card-badge {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      background: rgba(15, 17, 23, 0.85);
+      color: #fff;
+      font-size: 11px;
+      padding: 3px 7px;
+      border-radius: 6px;
+      border: 1px solid rgba(255,255,255,0.12);
+      max-width: calc(100% - 46px);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .card-select-wrap {
+      position: absolute;
+      top: 6px;
+      right: 6px;
+      z-index: 4;
+      background: rgba(15, 17, 23, 0.82);
+      border: 1px solid rgba(255,255,255,0.22);
+      border-radius: 7px;
+      width: 26px;
+      height: 26px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .card-select-wrap input {
+      width: 16px;
+      height: 16px;
+      accent-color: var(--success);
+      cursor: pointer;
+    }
+    .card-body {
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      flex: 1;
+    }
+    .card-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      line-height: 1.3;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .card-sub {
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .empty {
+      text-align: center;
+      padding: 48px 16px;
+      color: var(--muted);
+    }
+
+    /* Floating Batch Action Bar */
+    .batch-bar {
+      position: fixed;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 40;
+      background: var(--surface2);
+      border: 1px solid var(--primary);
+      border-radius: 14px;
+      padding: 12px 18px;
+      display: none;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      box-shadow: 0 12px 36px rgba(0,0,0,0.55);
+      max-width: calc(100vw - 32px);
+    }
+    .batch-bar.open { display: flex; }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.72);
+      z-index: 50;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      width: 100%;
+      max-width: 900px;
+      max-height: 90vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .modal-header {
+      padding: 18px 20px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      gap: 16px;
+      align-items: flex-start;
+    }
+    .modal-cover {
+      width: 90px;
+      height: 126px;
+      border-radius: 8px;
+      object-fit: cover;
+      background: var(--surface2);
+      flex-shrink: 0;
+    }
+    .modal-meta { flex: 1; min-width: 0; }
+    .modal-meta h2 { font-size: 19px; margin-bottom: 6px; }
+    .modal-meta .sub { color: var(--muted); font-size: 13px; margin-bottom: 8px; }
+    .modal-desc {
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.45;
+      max-height: 62px;
+      overflow-y: auto;
+    }
+    .close-btn {
+      background: transparent;
+      border: none;
+      color: var(--muted);
+      font-size: 24px;
+      cursor: pointer;
+      line-height: 1;
+    }
+    .close-btn:hover { color: #fff; }
+    .modal-controls {
+      padding: 12px 20px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface2);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .chapter-list {
+      overflow-y: auto;
+      padding: 12px 20px;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .chapter-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 13.5px;
+    }
+    .chapter-row:hover { border-color: var(--primary); }
+    .chapter-row label {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex: 1;
+      cursor: pointer;
+      min-width: 0;
+    }
+    .chapter-row .ch-num { color: var(--muted); font-size: 12px; width: 44px; flex-shrink: 0; }
+    .chapter-row .ch-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .chapter-row .ch-scan { color: var(--muted); font-size: 12px; }
+    .pill-local {
+      background: rgba(34, 197, 94, 0.16);
+      color: var(--success);
+      border: 1px solid rgba(34, 197, 94, 0.35);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+    .pill-online {
+      background: rgba(124, 92, 255, 0.2);
+      color: #c4b5fd;
+      border: 1px solid rgba(124, 92, 255, 0.4);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+    .modal-footer {
+      padding: 14px 20px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    /* Downloads */
+    .job-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 12px;
+    }
+    .job-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 8px;
+    }
+    .job-status {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--surface2);
+    }
+    .status-downloading { color: var(--primary-hover); }
+    .status-completed { color: var(--success); }
+    .status-partial { color: var(--warn); }
+    .status-error { color: var(--danger); }
+    .progress-bar {
+      height: 8px;
+      background: var(--surface2);
+      border-radius: 999px;
+      overflow: hidden;
+      margin: 8px 0;
+    }
+    .progress-fill {
+      height: 100%;
+      background: var(--primary);
+      transition: width 0.25s;
+    }
+
+    /* Web Manga Reader Overlay */
+    .reader-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 80;
+      background: #090a0e;
+      display: none;
+      flex-direction: column;
+    }
+    .reader-overlay.open { display: flex; }
+    .reader-topbar {
+      background: rgba(18, 21, 29, 0.96);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 18px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .reader-title {
+      font-weight: 700;
+      font-size: 15px;
+      max-width: 240px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .reader-body {
+      flex: 1;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 16px 10px 40px;
+      gap: 4px;
+    }
+    .reader-body.single-mode {
+      justify-content: center;
+      padding: 10px;
+      overflow: hidden;
+    }
+    .reader-page-img {
+      display: block;
+      width: 100%;
+      max-width: 900px;
+      height: auto;
+      background: #141720;
+      user-select: none;
+    }
+    .reader-body.single-mode .reader-page-img {
+      width: auto;
+      max-width: 96vw;
+      max-height: calc(100vh - 130px);
+      object-fit: contain;
+      cursor: pointer;
+    }
+    .reader-bottombar {
+      background: rgba(18, 21, 29, 0.96);
+      border-top: 1px solid var(--border);
+      padding: 10px 18px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: var(--surface2);
+      border: 1px solid var(--primary);
+      color: #fff;
+      padding: 12px 18px;
+      border-radius: 10px;
+      z-index: 99;
+      display: none;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.4);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand"><span class="dot"></span> Futon Web Catalog</div>
+    <nav>
+      <button class="tab-btn active" data-tab="backup">Meu Backup</button>
+      <button class="tab-btn" data-tab="catalog">Catálogo (Fontes)</button>
+      <button class="tab-btn" data-tab="novels">Novels (WNTL)</button>
+      <button class="tab-btn" data-tab="library">Baixados <span class="badge" id="libBadge">0</span></button>
+      <button class="tab-btn" data-tab="downloads">Downloads <span class="badge" id="dlBadge">0</span></button>
+      <button class="tab-btn" data-tab="logs">Logs <span class="badge" id="logErrBadge" style="display:none; background:rgba(239,68,68,0.75);">0</span></button>
+    </nav>
+    <div>
+      <input type="file" id="backupFileInput" accept=".zip,.bk" style="display:none" />
+      <button class="btn btn-secondary" onclick="document.getElementById('backupFileInput').click()">Importar Backup Futon (.zip)</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- BACKUP TAB -->
+    <section id="tab-backup" class="panel active">
+      <div id="backupDropzone" class="dropzone" onclick="document.getElementById('backupFileInput').click()">
+        <strong>Arraste o arquivo de backup do Futon (.zip) aqui ou clique para selecionar</strong>
+        <p>No app Futon: Configurações → Backup e restauração → Criar backup. Depois importe o .zip aqui.</p>
+      </div>
+
+      <div class="toolbar">
+        <input type="text" id="backupSearch" class="grow" placeholder="Buscar rápido nos seus mangás importados (título ou fonte)..." />
+        <button class="btn btn-secondary btn-sm" onclick="selectVisibleCards('backup')">Selecionar visíveis</button>
+        <span id="backupCount" style="color: var(--muted); font-size: 13px;">0 mangás</span>
+      </div>
+
+      <div id="backupChips" class="chips"></div>
+      <div id="backupGrid" class="grid"></div>
+      <div id="backupEmpty" class="empty" style="display:none;">Nenhum mangá encontrado no backup com esse filtro.</div>
+    </section>
+
+    <!-- CATALOG TAB -->
+    <section id="tab-catalog" class="panel">
+      <div class="toolbar">
+        <select id="langSelect">
+          <option value="pt">Português (pt)</option>
+          <option value="en">Inglês (en)</option>
+          <option value="es">Espanhol (es)</option>
+          <option value="">Todos idiomas</option>
+        </select>
+        <input type="text" id="sourceFilterInput" placeholder="Filtrar fonte..." style="width: 170px;" />
+        <select id="sourceSelect" style="min-width: 210px; max-width: 280px;"></select>
+        <input type="text" id="catalogQuery" class="grow" placeholder="Nome do mangá (ou vazio para populares)..." />
+        <select id="orderSelect">
+          <option value="POPULARITY">Populares</option>
+          <option value="UPDATED">Atualizados</option>
+          <option value="RATING">Melhor avaliados</option>
+          <option value="NEWEST">Mais novos</option>
+        </select>
+        <button class="btn" id="searchBtn" onclick="searchCatalog(false)">Buscar</button>
+        <button class="btn btn-secondary btn-sm" id="stopSearchBtn" style="display:none; border-color:var(--danger); color:#fca5a5;" onclick="stopCatalogSearch()">Parar</button>
+        <button class="btn btn-secondary btn-sm" onclick="selectVisibleCards('catalog')">Selecionar visíveis</button>
+      </div>
+      <div id="catalogSearchStatus" style="display:none; color:var(--muted); font-size:13px; margin-bottom:14px;"></div>
+
+      <div id="catalogGrid" class="grid"></div>
+      <div id="catalogEmpty" class="empty" style="display:none;">Nenhum resultado encontrado.</div>
+      <div style="text-align:center; margin-top:20px;">
+        <button class="btn btn-secondary" id="loadMoreBtn" style="display:none;" onclick="searchCatalog(true)">Carregar mais</button>
+      </div>
+    </section>
+
+    <!-- NOVELS (WNTL) TAB -->
+    <section id="tab-novels" class="panel">
+      <div class="toolbar">
+        <input type="text" id="wntlSearch" class="grow" placeholder="Buscar novel na WNTL (título, autor, gênero)..." />
+        <span id="wntlCount" style="color: var(--muted); font-size: 13px;">0 novels</span>
+        <button class="btn btn-secondary btn-sm" onclick="loadWntlNovels()">Atualizar</button>
+      </div>
+      <div id="wntlGrid" class="grid"></div>
+      <div id="wntlEmpty" class="empty" style="display:none;">Nenhuma novel encontrada na WNTL.</div>
+    </section>
+
+    <!-- DOWNLOADED LIBRARY TAB -->
+    <section id="tab-library" class="panel">
+      <div class="toolbar">
+        <input type="text" id="librarySearch" class="grow" placeholder="Filtrar mangás já baixados..." />
+        <span id="librarySummary" style="color: var(--muted); font-size: 13px;">0 mangás • 0 B</span>
+        <button class="btn btn-secondary btn-sm" onclick="loadLibrary()">Atualizar</button>
+        <button class="btn btn-secondary btn-sm" onclick="openFolder('')">Abrir Pasta</button>
+      </div>
+      <div id="libraryGrid" class="grid"></div>
+      <div id="libraryEmpty" class="empty" style="display:none;">Nenhum mangá baixado encontrado ainda na pasta downloads.</div>
+    </section>
+
+    <!-- DOWNLOADS TAB -->
+    <section id="tab-downloads" class="panel">
+      <div class="toolbar" style="justify-content: space-between;">
+        <div>
+          <strong>Fila de Downloads (.cbz)</strong>
+          <div id="downloadsRootPath" style="color: var(--muted); font-size: 12px; margin-top: 2px;"></div>
+        </div>
+        <button class="btn btn-secondary" onclick="openFolder('')">Abrir Pasta Downloads</button>
+      </div>
+      <div id="jobsList"></div>
+      <div id="jobsEmpty" class="empty">Nenhum download iniciado ainda.</div>
+    </section>
+
+    <!-- LOGS TAB -->
+    <section id="tab-logs" class="panel">
+      <div class="toolbar" style="justify-content: space-between;">
+        <div>
+          <strong>Logs de Erros e Diagnóstico</strong>
+          <div id="logFilePath" style="color: var(--muted); font-size: 12px; margin-top: 2px;"></div>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <label style="font-size:13px; color:var(--muted); display:flex; align-items:center; gap:6px; cursor:pointer;">
+            <input type="checkbox" id="logsOnlyErrors" onchange="renderLogs()" /> Só erros/avisos
+          </label>
+          <button class="btn btn-secondary btn-sm" onclick="loadLogs()">Atualizar</button>
+          <button class="btn btn-secondary btn-sm" onclick="copyLogs()">Copiar Logs</button>
+          <button class="btn btn-secondary btn-sm" onclick="openLogsFolder()">Abrir Pasta</button>
+          <button class="btn btn-secondary btn-sm" onclick="clearLogs()">Limpar</button>
+        </div>
+      </div>
+      <pre id="logsView" style="background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:14px; font-family:Consolas, monospace; font-size:12.5px; line-height:1.45; max-height:65vh; overflow:auto; white-space:pre-wrap; word-break:break-word;"></pre>
+    </section>
+  </main>
+
+  <!-- FLOATING MULTI-MANGA BATCH BAR -->
+  <div id="batchBar" class="batch-bar">
+    <strong id="batchCountLabel">0 selecionado(s)</strong>
+    <select id="batchCompressionSelect" style="padding:7px 10px; font-size:13px;">
+      <option value="balanced" selected>Compactado (JPG 82%, máx 1600px)</option>
+      <option value="high">Máxima economia (JPG 70%, máx 1200px)</option>
+      <option value="none">Original (sem compactação)</option>
+    </select>
+    <button class="btn btn-sm" id="batchDownloadBtn" onclick="startBatchDownload()">Baixar Todos os Capítulos</button>
+    <button class="btn btn-secondary btn-sm" onclick="clearMangaSelection()">Limpar</button>
+  </div>
+
+  <!-- MANGA DETAILS MODAL -->
+  <div id="mangaModal" class="modal-backdrop">
+    <div class="modal">
+      <div class="modal-header">
+        <img id="modalCover" class="modal-cover" alt="" />
+        <div class="modal-meta">
+          <h2 id="modalTitle">Carregando...</h2>
+          <div id="modalSub" class="sub"></div>
+          <div id="modalDesc" class="modal-desc"></div>
+        </div>
+        <button class="close-btn" onclick="closeModal()">&times;</button>
+      </div>
+      <div class="modal-controls">
+        <button class="btn btn-secondary btn-sm" onclick="selectAllChapters(true)">Todos</button>
+        <button class="btn btn-secondary btn-sm" onclick="selectAllChapters(false)">Limpar</button>
+        <button class="btn btn-secondary btn-sm" onclick="selectLastN(10)">Últimos 10</button>
+        <input type="text" id="rangeInput" placeholder="Ex: 1-10, 15" style="width: 130px; padding: 6px 10px; font-size:13px;" />
+        <button class="btn btn-secondary btn-sm" onclick="applyRange()">Aplicar</button>
+        <span style="font-size:12px; color:var(--muted);">Dica: Shift+Clique seleciona intervalo</span>
+        <span id="selectedCount" style="margin-left:auto; font-size: 13px; color: var(--muted);">0 selecionado(s)</span>
+      </div>
+      <div id="chapterList" class="chapter-list"></div>
+      <div class="modal-footer">
+        <div id="mangaCompressionWrap" style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <label for="compressionSelect" style="font-size:12px; color:var(--muted);">Compactação:</label>
+          <select id="compressionSelect" style="padding:7px 10px; font-size:13px;">
+            <option value="balanced" selected>Compactado (JPG 82%, máx 1600px)</option>
+            <option value="high">Máxima economia (JPG 70%, máx 1200px)</option>
+            <option value="none">Original (sem compactação)</option>
+          </select>
+        </div>
+        <button class="btn" id="startDownloadBtn" onclick="startDownload()">Baixar Selecionados (.cbz)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- WEB NOVEL READER OVERLAY -->
+  <div id="novelReaderOverlay" class="reader-overlay">
+    <div class="reader-topbar">
+      <button class="btn btn-secondary btn-sm" onclick="closeNovelReader()">← Voltar (ESC)</button>
+      <div id="novelReaderTitle" class="reader-title">Novel</div>
+      <select id="novelReaderChapterSelect" style="padding:6px 10px; font-size:13px; max-width: 280px;" onchange="openNovelChapter(Number(this.value))"></select>
+      <span id="novelReaderSourceBadge" class="pill-online">ONLINE</span>
+      <div style="margin-left:auto; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <button class="btn btn-secondary btn-sm" onclick="changeNovelFont(-2)">A-</button>
+        <button class="btn btn-secondary btn-sm" onclick="changeNovelFont(2)">A+</button>
+        <select id="novelThemeSelect" style="padding:6px 10px; font-size:13px;" onchange="applyNovelTheme()">
+          <option value="dark" selected>Escuro</option>
+          <option value="sepia">Sépia</option>
+          <option value="light">Claro</option>
+        </select>
+      </div>
+    </div>
+    <div id="novelReaderBody" style="flex:1; overflow-y:auto; padding:28px 18px 60px;">
+      <div id="novelReaderContent" style="max-width:740px; margin:0 auto; font-family:Georgia, serif; font-size:18px; line-height:1.78;"></div>
+    </div>
+    <div class="reader-bottombar">
+      <button class="btn btn-secondary btn-sm" id="novelPrevBtn" onclick="stepNovelReader(-1)">← Cap. Anterior</button>
+      <span id="novelReaderInfo" style="font-size:13px; color:var(--muted);">Carregando...</span>
+      <button class="btn btn-secondary btn-sm" id="novelNextBtn" onclick="stepNovelReader(1)">Próximo Cap. →</button>
+    </div>
+  </div>
+
+  <!-- WEB MANGA READER OVERLAY -->
+  <div id="readerOverlay" class="reader-overlay">
+    <div class="reader-topbar">
+      <button class="btn btn-secondary btn-sm" onclick="closeReader()">← Voltar (ESC)</button>
+      <div id="readerMangaTitle" class="reader-title">Mangá</div>
+      <select id="readerChapterSelect" style="padding:6px 10px; font-size:13px; max-width: 280px;" onchange="openReaderChapter(Number(this.value))"></select>
+      <span id="readerSourceBadge" class="pill-online">ONLINE</span>
+      <div style="margin-left:auto; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <select id="readerModeSelect" style="padding:6px 10px; font-size:13px;" onchange="renderReaderPages()">
+          <option value="webtoon" selected>Webtoon (Rolagem)</option>
+          <option value="single">Página Única (← / →)</option>
+        </select>
+        <select id="readerWidthSelect" style="padding:6px 10px; font-size:13px;" onchange="applyReaderWidth()">
+          <option value="760px">Largura Média</option>
+          <option value="950px" selected>Largura Padrão</option>
+          <option value="100%">Tela Cheia</option>
+        </select>
+      </div>
+    </div>
+    <div id="readerBody" class="reader-body"></div>
+    <div class="reader-bottombar">
+      <button class="btn btn-secondary btn-sm" id="readerPrevBtn" onclick="stepReader(-1)">← Cap. Anterior</button>
+      <span id="readerPageInfo" style="font-size:13px; color:var(--muted);">Carregando...</span>
+      <button class="btn btn-secondary btn-sm" id="readerNextBtn" onclick="stepReader(1)">Próximo Cap. →</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    let backupData = { categories: [], items: [] };
+    let activeBackupFilter = 'all';
+    let visibleBackupItems = [];
+    let visibleCatalogItems = [];
+    let allSources = [];
+    let filteredSources = [];
+    let currentOffset = 0;
+    let searchAbortController = null;
+    let currentModalManga = null;
+    let currentModalType = 'manga'; // 'manga' | 'novel'
+    let currentChapters = [];
+    let lastCheckedChapterIdx = null;
+
+    // WNTL Novels state
+    let wntlNovels = [];
+    let novelReaderIdx = 0;
+    let novelFontSize = 18;
+
+    // Multi-manga selection state keyed by "source::url"
+    const selectedMangas = new Map();
+
+    // Reader state
+    let readerChapterIdx = 0;
+    let readerPages = [];
+    let readerSinglePageIdx = 0;
+
+    function mangaKey(item) {
+      return `${item.source}::${item.url}`;
+    }
+
+    // Tabs
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+        btn.classList.add('active');
+        document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+        if (btn.dataset.tab === 'novels' && wntlNovels.length === 0) loadWntlNovels();
+        if (btn.dataset.tab === 'library') loadLibrary();
+        if (btn.dataset.tab === 'logs') loadLogs();
+      });
+    });
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.style.display = 'block';
+      setTimeout(() => { t.style.display = 'none'; }, 3600);
+    }
+
+    function proxyImg(url, referer, source) {
+      if (!url) return '';
+      return `/api/proxy-image?url=${encodeURIComponent(url)}&referer=${encodeURIComponent(referer || '')}&source=${encodeURIComponent(source || '')}`;
+    }
+
+    // Batch Selection Helpers
+    function updateBatchBar() {
+      const bar = document.getElementById('batchBar');
+      const count = selectedMangas.size;
+      document.getElementById('batchCountLabel').textContent = `${count} mangá(s) selecionado(s)`;
+      bar.classList.toggle('open', count > 0);
+    }
+
+    function toggleMangaSelection(item, cardEl, checkboxEl) {
+      const key = mangaKey(item);
+      if (selectedMangas.has(key)) {
+        selectedMangas.delete(key);
+        cardEl.classList.remove('selected');
+        checkboxEl.checked = false;
+      } else {
+        selectedMangas.set(key, item);
+        cardEl.classList.add('selected');
+        checkboxEl.checked = true;
+      }
+      updateBatchBar();
+    }
+
+    function selectVisibleCards(tab) {
+      const list = tab === 'backup' ? visibleBackupItems : visibleCatalogItems;
+      list.forEach(item => selectedMangas.set(mangaKey(item), item));
+      updateBatchBar();
+      if (tab === 'backup') renderBackup();
+      else syncCatalogSelectionUI();
+    }
+
+    function clearMangaSelection() {
+      selectedMangas.clear();
+      updateBatchBar();
+      renderBackup();
+      syncCatalogSelectionUI();
+    }
+
+    function syncCatalogSelectionUI() {
+      document.querySelectorAll('#catalogGrid .card').forEach(card => {
+        const key = card.dataset.key;
+        const sel = selectedMangas.has(key);
+        card.classList.toggle('selected', sel);
+        const chk = card.querySelector('.card-select-chk');
+        if (chk) chk.checked = sel;
+      });
+    }
+
+    async function startBatchDownload() {
+      if (!selectedMangas.size) return;
+      const items = Array.from(selectedMangas.values());
+      const compression = document.getElementById('batchCompressionSelect').value;
+      const btn = document.getElementById('batchDownloadBtn');
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/download-batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ items, compression })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Erro ao iniciar lote');
+        showToast(`${data.queued} mangá(s) adicionado(s) à fila de downloads!`);
+        clearMangaSelection();
+        refreshDownloads();
+        document.querySelector('[data-tab="downloads"]').click();
+      } catch (err) {
+        alert('Erro: ' + err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    // Backup Upload
+    const dropzone = document.getElementById('backupDropzone');
+    const fileInput = document.getElementById('backupFileInput');
+
+    dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('dragover'); });
+    dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
+    dropzone.addEventListener('drop', e => {
+      e.preventDefault();
+      dropzone.classList.remove('dragover');
+      if (e.dataTransfer.files.length) uploadBackupFile(e.dataTransfer.files[0]);
+    });
+    fileInput.addEventListener('change', () => {
+      if (fileInput.files.length) uploadBackupFile(fileInput.files[0]);
+      fileInput.value = '';
+    });
+
+    async function uploadBackupFile(file) {
+      showToast('Importando backup do Futon...');
+      try {
+        const res = await fetch('/api/backup/import', {
+          method: 'POST',
+          body: await file.arrayBuffer()
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Erro ao importar');
+        backupData = data;
+        renderBackup();
+        showToast(`Backup importado: ${data.items.length} mangás!`);
+        document.querySelector('[data-tab="backup"]').click();
+      } catch (err) {
+        alert('Falha ao importar backup: ' + err.message);
+      }
+    }
+
+    async function loadCachedBackup() {
+      try {
+        const res = await fetch('/api/backup');
+        backupData = await res.json();
+        renderBackup();
+      } catch (_) {}
+    }
+
+    document.getElementById('backupSearch').addEventListener('input', renderBackup);
+
+    function renderBackup() {
+      const chipsEl = document.getElementById('backupChips');
+      const gridEl = document.getElementById('backupGrid');
+      const emptyEl = document.getElementById('backupEmpty');
+      const countEl = document.getElementById('backupCount');
+      const q = document.getElementById('backupSearch').value.trim().toLowerCase();
+
+      if (backupData.items && backupData.items.length > 0) {
+        dropzone.style.padding = '14px';
+      }
+
+      const chips = [
+        { id: 'all', label: `Todos (${backupData.items.length})` },
+        { id: 'fav', label: 'Favoritos' },
+        { id: 'hist', label: 'Histórico' },
+        ...(backupData.categories || []).map(c => ({ id: 'cat:' + c.id, label: c.title }))
+      ];
+
+      chipsEl.innerHTML = '';
+      chips.forEach(c => {
+        const el = document.createElement('button');
+        el.className = 'chip' + (activeBackupFilter === c.id ? ' active' : '');
+        el.textContent = c.label;
+        el.onclick = () => { activeBackupFilter = c.id; renderBackup(); };
+        chipsEl.appendChild(el);
+      });
+
+      const filtered = (backupData.items || []).filter(item => {
+        if (activeBackupFilter === 'fav' && !item.isFavourite) return false;
+        if (activeBackupFilter === 'hist' && !item.inHistory) return false;
+        if (activeBackupFilter.startsWith('cat:')) {
+          const catId = Number(activeBackupFilter.slice(4));
+          if (!(item.categoryIds || []).includes(catId)) return false;
+        }
+        if (q) {
+          const hay = `${item.title} ${item.altTitle || ''} ${item.source}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      visibleBackupItems = filtered;
+      countEl.textContent = `${filtered.length} mangás`;
+      gridEl.innerHTML = '';
+      emptyEl.style.display = filtered.length ? 'none' : 'block';
+
+      filtered.forEach(item => {
+        const sub = (item.categoryNames && item.categoryNames.length)
+          ? item.categoryNames.join(', ')
+          : (item.inHistory ? 'Histórico' : '');
+        gridEl.appendChild(createMangaCard(item, sub));
+      });
+    }
+
+    function createMangaCard(item, extraBadge) {
+      const key = mangaKey(item);
+      const isSelected = selectedMangas.has(key);
+      const card = document.createElement('div');
+      card.className = 'card' + (isSelected ? ' selected' : '');
+      card.dataset.key = key;
+      card.onclick = () => openMangaModal(item);
+
+      const coverSrc = proxyImg(item.coverUrl, item.publicUrl, item.source);
+      card.innerHTML = `
+        <div class="cover-wrap">
+          ${coverSrc ? `<img loading="lazy" src="${coverSrc}" alt="" />` : ''}
+          <span class="card-badge">${escapeHtml(item.source)}</span>
+          <label class="card-select-wrap" title="Selecionar para baixar">
+            <input type="checkbox" class="card-select-chk" ${isSelected ? 'checked' : ''} />
+          </label>
+        </div>
+        <div class="card-body">
+          <div class="card-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</div>
+          <div class="card-sub">${escapeHtml(extraBadge || item.authors || '')}</div>
+        </div>
+      `;
+
+      const selWrap = card.querySelector('.card-select-wrap');
+      const selChk = card.querySelector('.card-select-chk');
+      selWrap.addEventListener('click', e => e.stopPropagation());
+      selChk.addEventListener('change', e => {
+        e.stopPropagation();
+        toggleMangaSelection(item, card, selChk);
+      });
+
+      return card;
+    }
+
+    // Sources & Catalog
+    async function loadSources() {
+      const lang = document.getElementById('langSelect').value;
+      const res = await fetch(`/api/sources?lang=${encodeURIComponent(lang)}`);
+      const data = await res.json();
+      allSources = data.sources || [];
+      renderSourceDropdown();
+    }
+
+    function renderSourceDropdown() {
+      const q = document.getElementById('sourceFilterInput').value.trim().toLowerCase();
+      const sel = document.getElementById('sourceSelect');
+      const prev = sel.value;
+      filteredSources = allSources.filter(s => !q || s.title.toLowerCase().includes(q) || s.name.toLowerCase().includes(q));
+      sel.innerHTML = '';
+
+      if (filteredSources.length > 1) {
+        const allOpt = document.createElement('option');
+        allOpt.value = '__ALL__';
+        allOpt.textContent = `★ Todas as fontes (${filteredSources.length})`;
+        sel.appendChild(allOpt);
+      }
+
+      filteredSources.forEach(s => {
+        const opt = document.createElement('option');
+        opt.value = s.name;
+        opt.textContent = `${s.title} [${s.locale || 'multi'}]`;
+        sel.appendChild(opt);
+      });
+      if (prev === '__ALL__' && filteredSources.length > 1) {
+        sel.value = '__ALL__';
+      } else if (filteredSources.some(s => s.name === prev)) {
+        sel.value = prev;
+      } else if (filteredSources.length > 0) {
+        sel.selectedIndex = 0;
+      }
+    }
+
+    document.getElementById('langSelect').addEventListener('change', loadSources);
+    document.getElementById('sourceFilterInput').addEventListener('input', renderSourceDropdown);
+    document.getElementById('catalogQuery').addEventListener('keydown', e => {
+      if (e.key === 'Enter') searchCatalog(false);
+    });
+
+    function stopCatalogSearch() {
+      if (searchAbortController) {
+        searchAbortController.abort();
+        searchAbortController = null;
+      }
+    }
+
+    async function searchCatalog(append) {
+      const source = document.getElementById('sourceSelect').value;
+      if (!source) return alert('Selecione uma fonte.');
+      const q = document.getElementById('catalogQuery').value.trim();
+      const order = document.getElementById('orderSelect').value;
+      const btn = document.getElementById('searchBtn');
+      const stopBtn = document.getElementById('stopSearchBtn');
+      const statusEl = document.getElementById('catalogSearchStatus');
+
+      if (source === '__ALL__') {
+        if (!q) {
+          showToast('Digite o nome do mangá para pesquisar em todas as fontes.');
+          document.getElementById('catalogQuery').focus();
+          return;
+        }
+        stopCatalogSearch();
+        const controller = new AbortController();
+        searchAbortController = controller;
+
+        visibleCatalogItems = [];
+        document.getElementById('catalogGrid').innerHTML = '';
+        document.getElementById('catalogEmpty').style.display = 'none';
+        document.getElementById('loadMoreBtn').style.display = 'none';
+        btn.disabled = true;
+        btn.textContent = 'Buscando...';
+        stopBtn.style.display = 'inline-flex';
+        statusEl.style.display = 'block';
+
+        const targets = [...filteredSources];
+        let done = 0;
+        let found = 0;
+        let cursor = 0;
+        const concurrency = 6;
+        const grid = document.getElementById('catalogGrid');
+
+        const updateStatus = (finished) => {
+          statusEl.textContent = finished
+            ? `Busca concluída em ${done}/${targets.length} fonte(s) • ${found} resultado(s) encontrado(s).`
+            : `Buscando "${q}" em ${done}/${targets.length} fonte(s)... (${found} encontrado(s))`;
+        };
+        updateStatus(false);
+
+        async function worker() {
+          while (!controller.signal.aborted) {
+            const idx = cursor++;
+            if (idx >= targets.length) break;
+            const src = targets[idx];
+            const reqAbort = new AbortController();
+            const timer = setTimeout(() => reqAbort.abort(), 12000);
+            const onOuterAbort = () => reqAbort.abort();
+            controller.signal.addEventListener('abort', onOuterAbort, { once: true });
+            try {
+              const url = `/api/search?source=${encodeURIComponent(src.name)}&q=${encodeURIComponent(q)}&offset=0&order=${encodeURIComponent(order)}`;
+              const res = await fetch(url, { signal: reqAbort.signal });
+              if (res.ok) {
+                const data = await res.json();
+                const items = data.items || [];
+                if (items.length > 0 && !controller.signal.aborted) {
+                  visibleCatalogItems = visibleCatalogItems.concat(items);
+                  found += items.length;
+                  items.forEach(item => grid.appendChild(createMangaCard(item, item.state)));
+                }
+              }
+            } catch (_) {
+              // ignore individual source failures/timeouts during global search
+            } finally {
+              clearTimeout(timer);
+              controller.signal.removeEventListener('abort', onOuterAbort);
+              done++;
+              if (!controller.signal.aborted) updateStatus(false);
+            }
+          }
+        }
+
+        try {
+          await Promise.all(Array.from({ length: Math.min(concurrency, targets.length) }, () => worker()));
+        } finally {
+          const wasAborted = controller.signal.aborted;
+          if (searchAbortController === controller) searchAbortController = null;
+          btn.disabled = false;
+          btn.textContent = 'Buscar';
+          stopBtn.style.display = 'none';
+          statusEl.textContent = wasAborted
+            ? `Busca interrompida em ${done}/${targets.length} fonte(s) • ${found} resultado(s).`
+            : `Busca concluída em ${done}/${targets.length} fonte(s) • ${found} resultado(s) encontrado(s).`;
+          document.getElementById('catalogEmpty').style.display = (grid.children.length === 0) ? 'block' : 'none';
+        }
+        return;
+      }
+
+      statusEl.style.display = 'none';
+      if (!append) {
+        currentOffset = 0;
+        visibleCatalogItems = [];
+        document.getElementById('catalogGrid').innerHTML = '';
+      }
+
+      btn.disabled = true;
+      btn.textContent = 'Buscando...';
+      try {
+        const url = `/api/search?source=${encodeURIComponent(source)}&q=${encodeURIComponent(q)}&offset=${currentOffset}&order=${encodeURIComponent(order)}`;
+        const res = await fetch(url);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Erro na busca');
+
+        const items = data.items || [];
+        visibleCatalogItems = visibleCatalogItems.concat(items);
+        const grid = document.getElementById('catalogGrid');
+        items.forEach(item => grid.appendChild(createMangaCard(item, item.state)));
+
+        currentOffset += items.length;
+        document.getElementById('catalogEmpty').style.display = (grid.children.length === 0) ? 'block' : 'none';
+        document.getElementById('loadMoreBtn').style.display = items.length >= 10 ? 'inline-flex' : 'none';
+      } catch (err) {
+        alert('Erro ao buscar: ' + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Buscar';
+      }
+    }
+
+    // Modal & Chapters
+    async function openMangaModal(item) {
+      if (item.source === 'WNTL' || item.format === 'EPUB') {
+        openWntlModal(item);
+        return;
+      }
+      currentModalType = 'manga';
+      document.getElementById('mangaCompressionWrap').style.display = 'flex';
+      document.getElementById('startDownloadBtn').textContent = 'Baixar Selecionados (.cbz)';
+
+      currentModalManga = item;
+      currentChapters = [];
+      lastCheckedChapterIdx = null;
+      document.getElementById('mangaModal').classList.add('open');
+      document.getElementById('modalCover').src = proxyImg(item.coverUrl, item.publicUrl, item.source);
+      document.getElementById('modalTitle').textContent = item.title;
+      document.getElementById('modalSub').textContent = `Fonte: ${item.source} • Carregando capítulos...`;
+      document.getElementById('modalDesc').textContent = '';
+      document.getElementById('chapterList').innerHTML = '<div class="empty">Buscando capítulos...</div>';
+      updateSelectedCount();
+
+      try {
+        const res = await fetch('/api/manga/details', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(item)
+        });
+        const details = await res.json();
+        if (!res.ok) throw new Error(details.error || 'Falha ao carregar capítulos');
+
+        currentModalManga = details;
+        currentChapters = details.chapters || [];
+        const downloadedCount = currentChapters.filter(c => c.downloaded).length;
+        document.getElementById('modalSub').textContent =
+          `Fonte: ${details.source}${details.authors ? ' • ' + details.authors : ''} • ${currentChapters.length} capítulos` +
+          (downloadedCount > 0 ? ` (${downloadedCount} baixado(s))` : '');
+        document.getElementById('modalDesc').textContent = details.description || '';
+
+        const listEl = document.getElementById('chapterList');
+        listEl.innerHTML = '';
+        if (!currentChapters.length) {
+          listEl.innerHTML = '<div class="empty">Nenhum capítulo encontrado nesta fonte.</div>';
+          return;
+        }
+        currentChapters.forEach((ch, idx) => {
+          const row = document.createElement('div');
+          row.className = 'chapter-row';
+          row.innerHTML = `
+            <label>
+              <input type="checkbox" class="ch-chk" data-index="${idx}" value="${escapeHtml(String(ch.id))}" />
+              <span class="ch-num">#${idx + 1}</span>
+              <span class="ch-title" title="${escapeHtml(ch.title)}">${escapeHtml(ch.title)}</span>
+              <span class="ch-scan">${escapeHtml(ch.scanlator || '')}</span>
+            </label>
+            ${ch.downloaded ? '<span class="pill-local">BAIXADO</span>' : ''}
+            <button class="btn btn-secondary btn-sm" onclick="openReaderChapter(${idx})">Ler</button>
+          `;
+
+          const chk = row.querySelector('.ch-chk');
+          chk.addEventListener('click', (e) => {
+            if (e.shiftKey && lastCheckedChapterIdx !== null) {
+              const allChks = Array.from(document.querySelectorAll('.ch-chk'));
+              const start = Math.min(lastCheckedChapterIdx, idx);
+              const end = Math.max(lastCheckedChapterIdx, idx);
+              const state = chk.checked;
+              for (let i = start; i <= end; i++) {
+                allChks[i].checked = state;
+              }
+            }
+            lastCheckedChapterIdx = idx;
+            updateSelectedCount();
+          });
+
+          listEl.appendChild(row);
+        });
+      } catch (err) {
+        document.getElementById('chapterList').innerHTML = `<div class="empty" style="color:var(--danger)">Erro: ${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    function closeModal() {
+      document.getElementById('mangaModal').classList.remove('open');
+    }
+
+    function selectAllChapters(checked) {
+      document.querySelectorAll('.ch-chk').forEach(c => c.checked = checked);
+      updateSelectedCount();
+    }
+
+    function selectLastN(n) {
+      const chks = Array.from(document.querySelectorAll('.ch-chk'));
+      chks.forEach((c, idx) => c.checked = idx >= Math.max(0, chks.length - n));
+      updateSelectedCount();
+    }
+
+    function applyRange() {
+      const raw = document.getElementById('rangeInput').value.trim();
+      if (!raw) return;
+      const chks = Array.from(document.querySelectorAll('.ch-chk'));
+      chks.forEach(c => c.checked = false);
+      raw.split(',').forEach(part => {
+        const p = part.trim();
+        if (p.includes('-')) {
+          const [a, b] = p.split('-').map(x => parseInt(x.trim(), 10));
+          if (!isNaN(a) && !isNaN(b)) {
+            for (let i = Math.min(a, b); i <= Math.max(a, b); i++) {
+              if (chks[i - 1]) chks[i - 1].checked = true;
+            }
+          }
+        } else {
+          const idx = parseInt(p, 10);
+          if (!isNaN(idx) && chks[idx - 1]) chks[idx - 1].checked = true;
+        }
+      });
+      updateSelectedCount();
+    }
+
+    function updateSelectedCount() {
+      const count = document.querySelectorAll('.ch-chk:checked').length;
+      document.getElementById('selectedCount').textContent = `${count} selecionado(s)`;
+    }
+
+    async function startDownload() {
+      const checked = Array.from(document.querySelectorAll('.ch-chk:checked'));
+      if (!checked.length) return alert('Selecione pelo menos um capítulo.');
+      const btn = document.getElementById('startDownloadBtn');
+      btn.disabled = true;
+      try {
+        if (currentModalType === 'novel') {
+          const indices = checked.map(c => Number(c.dataset.index));
+          const selected = indices.map(i => currentChapters[i]).filter(Boolean);
+          const res = await fetch('/api/novels/wntl/download', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ novel: currentModalManga, chapters: selected })
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Erro ao iniciar EPUB');
+          closeModal();
+          showToast(`Gerando EPUB: ${selected.length} capítulo(s) de ${currentModalManga.title}`);
+          refreshDownloads();
+          document.querySelector('[data-tab="downloads"]').click();
+          return;
+        }
+
+        const ids = checked.map(c => String(c.value));
+        const indices = checked.map(c => Number(c.dataset.index));
+        const compression = document.getElementById('compressionSelect').value;
+        const res = await fetch('/api/download', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ manga: currentModalManga, chapterIds: ids, chapterIndices: indices, compression })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Erro ao iniciar download');
+        closeModal();
+        showToast(`Download iniciado: ${ids.length} capítulo(s) de ${currentModalManga.title}`);
+        refreshDownloads();
+        document.querySelector('[data-tab="downloads"]').click();
+      } catch (err) {
+        alert('Erro: ' + err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    // WNTL Novels
+    document.getElementById('wntlSearch').addEventListener('input', renderWntlNovels);
+
+    async function loadWntlNovels() {
+      const grid = document.getElementById('wntlGrid');
+      grid.innerHTML = '<div class="empty">Carregando catálogo da WNTL...</div>';
+      try {
+        const res = await fetch('/api/novels/wntl');
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Erro ao carregar WNTL');
+        wntlNovels = data.items || [];
+        renderWntlNovels();
+      } catch (err) {
+        grid.innerHTML = `<div class="empty" style="color:var(--danger)">Erro: ${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    function renderWntlNovels() {
+      const q = document.getElementById('wntlSearch').value.trim().toLowerCase();
+      const grid = document.getElementById('wntlGrid');
+      const empty = document.getElementById('wntlEmpty');
+      const countEl = document.getElementById('wntlCount');
+
+      const list = wntlNovels.filter(n => {
+        if (!q) return true;
+        return `${n.title} ${n.altTitle || ''} ${n.author || ''} ${n.genre || ''}`.toLowerCase().includes(q);
+      });
+
+      countEl.textContent = `${list.length} novel(s)`;
+      grid.innerHTML = '';
+      empty.style.display = list.length ? 'none' : 'block';
+
+      list.forEach(item => {
+        const card = document.createElement('div');
+        card.className = 'card';
+        card.onclick = () => openWntlModal(item);
+        const coverSrc = proxyImg(item.coverUrl, item.publicUrl, '');
+        card.innerHTML = `
+          <div class="cover-wrap">
+            ${coverSrc ? `<img loading="lazy" src="${coverSrc}" alt="" />` : ''}
+            <span class="card-badge">${item.chapterCount || '?'} caps • ${escapeHtml(item.status || 'WNTL')}</span>
+          </div>
+          <div class="card-body">
+            <div class="card-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</div>
+            <div class="card-sub">${escapeHtml(item.author || item.genre || 'WNTL')}</div>
+          </div>
+        `;
+        grid.appendChild(card);
+      });
+    }
+
+    async function openWntlModal(item) {
+      currentModalType = 'novel';
+      currentModalManga = item;
+      currentChapters = [];
+      lastCheckedChapterIdx = null;
+      document.getElementById('mangaCompressionWrap').style.display = 'none';
+      document.getElementById('startDownloadBtn').textContent = 'Baixar Selecionados (.epub)';
+
+      document.getElementById('mangaModal').classList.add('open');
+      document.getElementById('modalCover').src = proxyImg(item.coverUrl, item.publicUrl, '');
+      document.getElementById('modalTitle').textContent = item.title;
+      document.getElementById('modalSub').textContent = `WNTL${item.author ? ' • ' + item.author : ''} • Carregando capítulos...`;
+      document.getElementById('modalDesc').textContent = item.description || '';
+      document.getElementById('chapterList').innerHTML = '<div class="empty">Buscando capítulos na WNTL...</div>';
+      updateSelectedCount();
+
+      try {
+        const res = await fetch(`/api/novels/wntl/chapters?id=${encodeURIComponent(item.id)}&title=${encodeURIComponent(item.title)}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Falha ao carregar capítulos');
+        currentChapters = data.chapters || [];
+        document.getElementById('modalSub').textContent =
+          `WNTL${item.author ? ' • ' + item.author : ''} • ${currentChapters.length} capítulos`;
+
+        const listEl = document.getElementById('chapterList');
+        listEl.innerHTML = '';
+        if (!currentChapters.length) {
+          listEl.innerHTML = '<div class="empty">Nenhum capítulo encontrado.</div>';
+          return;
+        }
+        currentChapters.forEach((ch, idx) => {
+          const row = document.createElement('div');
+          row.className = 'chapter-row';
+          row.innerHTML = `
+            <label>
+              <input type="checkbox" class="ch-chk" data-index="${idx}" value="${escapeHtml(String(ch.id))}" />
+              <span class="ch-num">#${idx + 1}</span>
+              <span class="ch-title" title="${escapeHtml(ch.title)}">${escapeHtml(ch.title)}</span>
+              <span class="ch-scan">${escapeHtml(ch.date || '')}</span>
+            </label>
+            ${ch.downloaded ? '<span class="pill-local">EM CACHE</span>' : ''}
+            <button class="btn btn-secondary btn-sm" onclick="openNovelChapter(${idx})">Ler</button>
+          `;
+          const chk = row.querySelector('.ch-chk');
+          chk.addEventListener('click', (e) => {
+            if (e.shiftKey && lastCheckedChapterIdx !== null) {
+              const allChks = Array.from(document.querySelectorAll('.ch-chk'));
+              const start = Math.min(lastCheckedChapterIdx, idx);
+              const end = Math.max(lastCheckedChapterIdx, idx);
+              const state = chk.checked;
+              for (let i = start; i <= end; i++) allChks[i].checked = state;
+            }
+            lastCheckedChapterIdx = idx;
+            updateSelectedCount();
+          });
+          listEl.appendChild(row);
+        });
+      } catch (err) {
+        document.getElementById('chapterList').innerHTML = `<div class="empty" style="color:var(--danger)">Erro: ${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    async function openNovelChapter(idx) {
+      if (!currentChapters.length || idx < 0 || idx >= currentChapters.length) return;
+      novelReaderIdx = idx;
+      const ch = currentChapters[idx];
+      document.getElementById('novelReaderOverlay').classList.add('open');
+      document.getElementById('novelReaderTitle').textContent = currentModalManga.title;
+
+      const sel = document.getElementById('novelReaderChapterSelect');
+      sel.innerHTML = '';
+      currentChapters.forEach((c, i) => {
+        const opt = document.createElement('option');
+        opt.value = String(i);
+        opt.textContent = `#${i + 1} - ${c.title}`;
+        sel.appendChild(opt);
+      });
+      sel.value = String(idx);
+
+      document.getElementById('novelPrevBtn').disabled = idx <= 0;
+      document.getElementById('novelNextBtn').disabled = idx >= currentChapters.length - 1;
+      document.getElementById('novelReaderInfo').textContent = `Capítulo ${idx + 1} / ${currentChapters.length}`;
+      const contentEl = document.getElementById('novelReaderContent');
+      contentEl.innerHTML = '<div class="empty">Carregando capítulo...</div>';
+      document.getElementById('novelReaderBody').scrollTop = 0;
+      applyNovelTheme();
+
+      try {
+        const res = await fetch('/api/novels/wntl/chapter', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            novelId: currentModalManga.id,
+            novelTitle: currentModalManga.title,
+            file: ch.file
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Erro ao carregar');
+
+        const badge = document.getElementById('novelReaderSourceBadge');
+        if (data.sourceType === 'local') {
+          badge.className = 'pill-local';
+          badge.textContent = 'LOCAL';
+        } else {
+          badge.className = 'pill-online';
+          badge.textContent = 'ONLINE';
+        }
+        contentEl.innerHTML = `<h2 style="margin-bottom:18px; font-family:sans-serif;">${escapeHtml(ch.title)}</h2>` +
+          renderMarkdownToHtml(data.content || '');
+      } catch (err) {
+        contentEl.innerHTML = `<div class="empty" style="color:var(--danger)">Erro: ${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    function renderMarkdownToHtml(md) {
+      return md.replace(/\r\n/g, '\n').split('\n').map(raw => {
+        const line = raw.trim();
+        if (!line) return '';
+        if (line === '---' || line === '***') return '<hr style="margin:20px 0; opacity:0.3;"/>';
+        let safe = escapeHtml(line)
+          .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+          .replace(/\*(.+?)\*/g, '<em>$1</em>');
+        if (line.startsWith('### ')) return `<h3 style="margin:18px 0 10px;">${safe.slice(4)}</h3>`;
+        if (line.startsWith('## ')) return `<h2 style="margin:20px 0 10px;">${safe.slice(3)}</h2>`;
+        if (line.startsWith('# ')) return `<h1 style="margin:22px 0 12px;">${safe.slice(2)}</h1>`;
+        return `<p style="margin-bottom:1em;">${safe}</p>`;
+      }).join('\n');
+    }
+
+    function changeNovelFont(delta) {
+      novelFontSize = Math.max(13, Math.min(28, novelFontSize + delta));
+      document.getElementById('novelReaderContent').style.fontSize = novelFontSize + 'px';
+    }
+
+    function applyNovelTheme() {
+      const theme = document.getElementById('novelThemeSelect').value;
+      const body = document.getElementById('novelReaderBody');
+      if (theme === 'sepia') {
+        body.style.background = '#f4ecd8';
+        body.style.color = '#3b2f1e';
+      } else if (theme === 'light') {
+        body.style.background = '#fafafa';
+        body.style.color = '#18181b';
+      } else {
+        body.style.background = '#0d0f14';
+        body.style.color = '#e5e7eb';
+      }
+    }
+
+    function stepNovelReader(delta) {
+      const next = novelReaderIdx + delta;
+      if (next >= 0 && next < currentChapters.length) openNovelChapter(next);
+    }
+
+    function closeNovelReader() {
+      document.getElementById('novelReaderOverlay').classList.remove('open');
+    }
+
+    // WEB READER
+    async function openReaderChapter(idx) {
+      if (!currentChapters.length || idx < 0 || idx >= currentChapters.length) return;
+      readerChapterIdx = idx;
+      readerSinglePageIdx = 0;
+      const chapter = currentChapters[idx];
+
+      document.getElementById('readerOverlay').classList.add('open');
+      document.getElementById('readerMangaTitle').textContent = currentModalManga.title;
+
+      const chSelect = document.getElementById('readerChapterSelect');
+      chSelect.innerHTML = '';
+      currentChapters.forEach((c, i) => {
+        const opt = document.createElement('option');
+        opt.value = String(i);
+        opt.textContent = (c.downloaded ? '✓ [CBZ] ' : '') + `#${i + 1} - ${c.title}`;
+        chSelect.appendChild(opt);
+      });
+      chSelect.value = String(idx);
+
+      document.getElementById('readerPrevBtn').disabled = idx <= 0;
+      document.getElementById('readerNextBtn').disabled = idx >= currentChapters.length - 1;
+      document.getElementById('readerBody').innerHTML = '<div class="empty">Carregando páginas...</div>';
+      document.getElementById('readerPageInfo').textContent = 'Carregando...';
+
+      try {
+        const res = await fetch('/api/reader/pages', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            manga: currentModalManga,
+            chapterIndex: idx,
+            chapterId: String(chapter.id),
+            chapterTitle: chapter.title,
+            localFile: chapter.localFile || ''
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Erro ao carregar páginas');
+
+        readerPages = data.pages || [];
+        const badge = document.getElementById('readerSourceBadge');
+        if (data.sourceType === 'local') {
+          badge.className = 'pill-local';
+          badge.textContent = 'LOCAL (CBZ)';
+        } else {
+          badge.className = 'pill-online';
+          badge.textContent = 'ONLINE';
+        }
+        renderReaderPages();
+      } catch (err) {
+        document.getElementById('readerBody').innerHTML = `<div class="empty" style="color:var(--danger)">Erro ao abrir leitor: ${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    function renderReaderPages() {
+      const mode = document.getElementById('readerModeSelect').value;
+      const body = document.getElementById('readerBody');
+      const info = document.getElementById('readerPageInfo');
+      body.innerHTML = '';
+      body.scrollTop = 0;
+
+      if (!readerPages.length) {
+        body.innerHTML = '<div class="empty">Nenhuma página encontrada neste capítulo.</div>';
+        info.textContent = '0 páginas';
+        return;
+      }
+
+      if (mode === 'single') {
+        body.classList.add('single-mode');
+        if (readerSinglePageIdx >= readerPages.length) readerSinglePageIdx = readerPages.length - 1;
+        if (readerSinglePageIdx < 0) readerSinglePageIdx = 0;
+
+        const img = document.createElement('img');
+        img.className = 'reader-page-img';
+        img.src = readerPages[readerSinglePageIdx];
+        img.onclick = (e) => {
+          const rect = img.getBoundingClientRect();
+          if (e.clientX < rect.left + rect.width / 2) turnReaderPage(-1);
+          else turnReaderPage(1);
+        };
+        body.appendChild(img);
+        info.textContent = `Página ${readerSinglePageIdx + 1} / ${readerPages.length}`;
+      } else {
+        body.classList.remove('single-mode');
+        readerPages.forEach((src, i) => {
+          const img = document.createElement('img');
+          img.className = 'reader-page-img';
+          img.loading = i < 4 ? 'eager' : 'lazy';
+          img.src = src;
+          img.alt = `Página ${i + 1}`;
+          body.appendChild(img);
+        });
+        applyReaderWidth();
+        info.textContent = `${readerPages.length} páginas (rolagem)`;
+      }
+    }
+
+    function applyReaderWidth() {
+      const w = document.getElementById('readerWidthSelect').value;
+      document.querySelectorAll('#readerBody:not(.single-mode) .reader-page-img').forEach(img => {
+        img.style.maxWidth = w;
+      });
+    }
+
+    function turnReaderPage(delta) {
+      const mode = document.getElementById('readerModeSelect').value;
+      if (mode !== 'single') return;
+      const next = readerSinglePageIdx + delta;
+      if (next >= 0 && next < readerPages.length) {
+        readerSinglePageIdx = next;
+        renderReaderPages();
+      } else if (next >= readerPages.length && readerChapterIdx < currentChapters.length - 1) {
+        openReaderChapter(readerChapterIdx + 1);
+      } else if (next < 0 && readerChapterIdx > 0) {
+        openReaderChapter(readerChapterIdx - 1);
+      }
+    }
+
+    function stepReader(delta) {
+      const next = readerChapterIdx + delta;
+      if (next >= 0 && next < currentChapters.length) {
+        openReaderChapter(next);
+      }
+    }
+
+    function closeReader() {
+      document.getElementById('readerOverlay').classList.remove('open');
+    }
+
+    document.addEventListener('keydown', e => {
+      const novelOpen = document.getElementById('novelReaderOverlay').classList.contains('open');
+      if (novelOpen) {
+        if (e.key === 'Escape') closeNovelReader();
+        return;
+      }
+      const readerOpen = document.getElementById('readerOverlay').classList.contains('open');
+      if (!readerOpen) {
+        if (e.key === 'Escape') closeModal();
+        return;
+      }
+      if (e.key === 'Escape') closeReader();
+      else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') turnReaderPage(1);
+      else if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') turnReaderPage(-1);
+    });
+
+    // Downloaded Library
+    let libraryData = { items: [], totalBytes: 0 };
+
+    document.getElementById('librarySearch').addEventListener('input', renderLibrary);
+
+    async function loadLibrary() {
+      try {
+        const res = await fetch('/api/library');
+        libraryData = await res.json();
+        document.getElementById('libBadge').textContent = (libraryData.items || []).length;
+        renderLibrary();
+      } catch (_) {}
+    }
+
+    function renderLibrary() {
+      const q = document.getElementById('librarySearch').value.trim().toLowerCase();
+      const grid = document.getElementById('libraryGrid');
+      const empty = document.getElementById('libraryEmpty');
+      const summary = document.getElementById('librarySummary');
+
+      const items = (libraryData.items || []).filter(item => {
+        if (!q) return true;
+        return `${item.title} ${item.source}`.toLowerCase().includes(q);
+      });
+
+      const shownBytes = items.reduce((acc, it) => acc + (it.sizeBytes || 0), 0);
+      summary.textContent = `${items.length} mangá(s) • ${formatBytes(shownBytes)}`;
+      grid.innerHTML = '';
+      empty.style.display = items.length ? 'none' : 'block';
+
+      items.forEach(item => {
+        const card = document.createElement('div');
+        card.className = 'card';
+        card.onclick = () => openMangaModal(item);
+
+        const primaryCover = item.coverUrl ? proxyImg(item.coverUrl, item.publicUrl, item.source) : (item.localThumbUrl || '');
+        const fallbackCover = item.localThumbUrl || '';
+        card.innerHTML = `
+          <div class="cover-wrap">
+            ${primaryCover ? `<img loading="lazy" src="${primaryCover}" onerror="if(this.dataset.fb && this.src !== this.dataset.fb){this.src=this.dataset.fb}" data-fb="${escapeHtml(fallbackCover)}" alt="" />` : ''}
+            <span class="card-badge">${item.chaptersCount} cap(s) • ${formatBytes(item.sizeBytes)}</span>
+          </div>
+          <div class="card-body">
+            <div class="card-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</div>
+            <div class="card-sub">${escapeHtml(item.source)}</div>
+          </div>
+        `;
+        grid.appendChild(card);
+      });
+    }
+
+    // Downloads polling
+    const notifiedJobStates = {};
+
+    function formatBytes(bytes) {
+      if (!bytes || bytes <= 0) return '0 B';
+      const units = ['B', 'KB', 'MB', 'GB'];
+      let idx = 0, val = bytes;
+      while (val >= 1024 && idx < units.length - 1) { val /= 1024; idx++; }
+      return val.toFixed(idx >= 2 ? 1 : 0) + ' ' + units[idx];
+    }
+
+    async function retryJob(id) {
+      try {
+        const res = await fetch('/api/downloads/retry', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Erro ao retomar');
+        notifiedJobStates[id] = 'queued';
+        showToast('Retomando apenas capítulos/páginas que faltaram...');
+        refreshDownloads();
+      } catch (err) {
+        alert('Erro: ' + err.message);
+      }
+    }
+
+    async function removeJob(id) {
+      try {
+        await fetch('/api/downloads/remove', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id })
+        });
+        refreshDownloads();
+      } catch (_) {}
+    }
+
+    async function refreshDownloads() {
+      try {
+        const res = await fetch('/api/downloads');
+        const data = await res.json();
+        document.getElementById('downloadsRootPath').textContent = 'Pasta: ' + (data.downloadsDir || '');
+        const jobs = data.jobs || [];
+        const activeCount = jobs.filter(j => j.status === 'downloading' || j.status === 'queued').length;
+        document.getElementById('dlBadge').textContent = activeCount;
+
+        const listEl = document.getElementById('jobsList');
+        const emptyEl = document.getElementById('jobsEmpty');
+        listEl.innerHTML = '';
+        emptyEl.style.display = jobs.length ? 'none' : 'block';
+
+        jobs.forEach(j => {
+          if (notifiedJobStates[j.id] && notifiedJobStates[j.id] !== j.status) {
+            if (j.status === 'error' || j.status === 'partial') {
+              showToast(`Aviso: "${j.title}" terminou com falhas. Clique em Retomar na aba Downloads!`);
+              loadLibrary();
+            } else if (j.status === 'completed') {
+              showToast(`Concluído: "${j.title}" pronto em CBZ!`);
+              loadLibrary();
+            }
+          }
+          notifiedJobStates[j.id] = j.status;
+
+          const pct = j.totalChapters > 0 ? Math.round((j.completedChapters / j.totalChapters) * 100) : 0;
+          let savedInfo = '';
+          if (j.originalBytes > 0 && j.finalBytes > 0 && j.finalBytes < j.originalBytes) {
+            const diffPct = Math.round((1 - j.finalBytes / j.originalBytes) * 100);
+            savedInfo = ` • ${formatBytes(j.originalBytes)} → ${formatBytes(j.finalBytes)} (-${diffPct}%)`;
+          } else if (j.finalBytes > 0) {
+            savedInfo = ` • ${formatBytes(j.finalBytes)}`;
+          }
+
+          const canRemove = j.status !== 'downloading' && j.status !== 'queued';
+          const card = document.createElement('div');
+          card.className = 'job-card';
+          card.innerHTML = `
+            <div class="job-top">
+              <div>
+                <strong>${escapeHtml(j.title)}</strong>
+                <span style="color:var(--muted); font-size:12px; margin-left:8px;">${escapeHtml(j.source)} • ${escapeHtml(j.compression || '')}${savedInfo}</span>
+              </div>
+              <span class="job-status status-${j.status}">${j.status.toUpperCase()} (${j.completedChapters}/${j.totalChapters})</span>
+            </div>
+            <div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; font-size:13px; color:var(--muted); flex-wrap:wrap;">
+              <span>${escapeHtml(j.message)}${j.totalPages > 0 && j.status === 'downloading' ? ` (${j.currentPage}/${j.totalPages} págs)` : ''}</span>
+              <div style="display:flex; gap:8px;">
+                ${j.canRetry ? `<button class="btn" style="padding:5px 12px; font-size:12px; background:var(--warn); color:#111;" onclick='retryJob(${JSON.stringify(j.id)})'>${j.completedChapters > 0 ? 'Retomar Falhas' : 'Tentar Novamente'}</button>` : ''}
+                <button class="btn btn-secondary" style="padding:5px 10px; font-size:12px;" onclick='openFolder(${JSON.stringify(j.outputDir)})'>Abrir Pasta</button>
+                ${canRemove ? `<button class="btn btn-secondary" style="padding:5px 10px; font-size:12px;" onclick='removeJob(${JSON.stringify(j.id)})'>Limpar</button>` : ''}
+              </div>
+            </div>
+          `;
+          listEl.appendChild(card);
+        });
+      } catch (_) {}
+    }
+
+    async function openFolder(path) {
+      await fetch('/api/open-folder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path })
+      });
+    }
+
+    // Logs
+    let cachedLogLines = [];
+
+    async function loadLogs() {
+      try {
+        const res = await fetch('/api/logs');
+        const data = await res.json();
+        document.getElementById('logFilePath').textContent = 'Arquivo: ' + (data.logFile || '');
+        cachedLogLines = data.lines || [];
+        const errCount = cachedLogLines.filter(l => l.includes('[ERROR]') || l.includes('[WARN]')).length;
+        const badge = document.getElementById('logErrBadge');
+        badge.textContent = errCount;
+        badge.style.display = errCount > 0 ? 'inline-block' : 'none';
+        renderLogs();
+      } catch (_) {}
+    }
+
+    function renderLogs() {
+      const onlyErr = document.getElementById('logsOnlyErrors').checked;
+      const lines = onlyErr
+        ? cachedLogLines.filter(l => l.includes('[ERROR]') || l.includes('[WARN]'))
+        : cachedLogLines;
+      const view = document.getElementById('logsView');
+      if (!lines.length) {
+        view.innerHTML = '<span style="color:var(--muted);">Nenhum log registrado ainda.</span>';
+        return;
+      }
+      view.innerHTML = lines.map(line => {
+        const safe = escapeHtml(line);
+        if (line.includes('[ERROR]')) return `<div style="color:#fca5a5; margin-bottom:6px;">${safe}</div>`;
+        if (line.includes('[WARN]')) return `<div style="color:#fcd34d; margin-bottom:6px;">${safe}</div>`;
+        return `<div style="color:var(--muted); margin-bottom:4px;">${safe}</div>`;
+      }).join('');
+      view.scrollTop = view.scrollHeight;
+    }
+
+    async function copyLogs() {
+      const text = cachedLogLines.join('\n');
+      if (!text) return showToast('Sem logs para copiar.');
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast('Logs copiados para a área de transferência!');
+      } catch (_) {
+        showToast('Não foi possível copiar automaticamente. Abra o arquivo em logs/manga-dl.log.');
+      }
+    }
+
+    async function clearLogs() {
+      await fetch('/api/logs/clear', { method: 'POST' });
+      loadLogs();
+    }
+
+    async function openLogsFolder() {
+      await fetch('/api/open-logs', { method: 'POST' });
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    // Init
+    loadCachedBackup();
+    loadSources();
+    loadLibrary();
+    loadLogs();
+    refreshDownloads();
+    setInterval(() => {
+      refreshDownloads();
+      if (document.getElementById('tab-logs').classList.contains('active')) loadLogs();
+    }, 1500);
+  </script>
+</body>
+</html>

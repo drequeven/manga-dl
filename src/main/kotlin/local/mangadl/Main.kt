@@ -1,0 +1,247 @@
+package local.mangadl
+
+import kotlinx.coroutines.runBlocking
+import okhttp3.Request
+import org.koitharu.kotatsu.parsers.model.Manga
+import org.koitharu.kotatsu.parsers.model.MangaChapter
+import org.koitharu.kotatsu.parsers.model.MangaListFilter
+import org.koitharu.kotatsu.parsers.model.SortOrder
+import java.awt.Desktop
+import java.io.File
+import java.io.FileOutputStream
+import java.net.URI
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+fun parseChapterSelection(input: String, total: Int): List<Int> {
+    val trimmed = input.trim().lowercase()
+    if (trimmed == "all" || trimmed == "todos" || trimmed.isEmpty()) {
+        return (0 until total).toList()
+    }
+    val indices = linkedSetOf<Int>()
+    for (part in trimmed.split(",")) {
+        val p = part.trim()
+        if (p.contains("-")) {
+            val bounds = p.split("-")
+            if (bounds.size == 2) {
+                val start = bounds[0].trim().toIntOrNull()
+                val end = bounds[1].trim().toIntOrNull()
+                if (start != null && end != null) {
+                    val a = (start - 1).coerceIn(0, total - 1)
+                    val b = (end - 1).coerceIn(0, total - 1)
+                    for (i in minOf(a, b)..maxOf(a, b)) indices.add(i)
+                }
+            }
+        } else {
+            val idx = p.toIntOrNull()
+            if (idx != null && idx in 1..total) {
+                indices.add(idx - 1)
+            }
+        }
+    }
+    return indices.toList()
+}
+
+fun main(args: Array<String>) {
+    if (args.contains("--cli")) {
+        runCli()
+        return
+    }
+
+    val context = CliMangaLoaderContext()
+    val downloadManager = DownloadManager(context)
+    val webServer = WebServer(context, downloadManager)
+    webServer.start(8080)
+
+    val url = "http://127.0.0.1:${webServer.port}"
+    println("==================================================")
+    println(" Futon Web Catalog rodando em: $url")
+    println(" Pasta de downloads: ${downloadManager.rootDownloadsDir.absolutePath}")
+    println(" Pressione Ctrl+C para encerrar.")
+    println("==================================================")
+
+    try {
+        if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
+            Desktop.getDesktop().browse(URI(url))
+        }
+    } catch (_: Exception) {
+        // Ignore if headless
+    }
+
+    Thread.currentThread().join()
+}
+
+private fun runCli() = runBlocking {
+    val context = CliMangaLoaderContext()
+    val allSources = context.parsers.sources.filter { !it.isBroken }
+
+    println("=== Futon / Kotatsu Manga Downloader CLI ===")
+    print("Filtrar fontes por idioma (ex: pt, en, es, ou Enter para todos): ")
+    val langFilter = readlnOrNull()?.trim()?.lowercase().orEmpty()
+
+    val filteredByLang = if (langFilter.isEmpty()) {
+        allSources
+    } else {
+        allSources.filter { it.locale.lowercase().startsWith(langFilter) }
+    }
+
+    print("Filtrar fontes por nome (ou Enter para listar todas as ${filteredByLang.size}): ")
+    val nameFilter = readlnOrNull()?.trim()?.lowercase().orEmpty()
+    val matchingSources = if (nameFilter.isEmpty()) {
+        filteredByLang
+    } else {
+        filteredByLang.filter { it.title.lowercase().contains(nameFilter) || it.name.lowercase().contains(nameFilter) }
+    }
+
+    if (matchingSources.isEmpty()) {
+        println("Nenhuma fonte encontrada com esses filtros.")
+        return@runBlocking
+    }
+
+    val displaySources = matchingSources.take(50)
+    displaySources.forEachIndexed { idx, src ->
+        println("${idx + 1}. ${src.title} [${src.locale}]")
+    }
+    if (matchingSources.size > 50) {
+        println("... mostrando 50 de ${matchingSources.size}. Refine o filtro de nome se precisar.")
+    }
+
+    print("\nEscolha o numero da fonte: ")
+    val srcIndex = readlnOrNull()?.trim()?.toIntOrNull()?.minus(1)
+    if (srcIndex == null || srcIndex !in displaySources.indices) {
+        println("Selecao invalida.")
+        return@runBlocking
+    }
+
+    val source = displaySources[srcIndex]
+    val parser = context.newParserInstance(source)
+    println("Fonte selecionada: ${source.title}")
+
+    print("Digite o nome do manga para buscar no catalogo: ")
+    val query = readlnOrNull()?.trim().orEmpty()
+    if (query.isEmpty()) {
+        println("Busca vazia.")
+        return@runBlocking
+    }
+
+    println("Buscando '$query' em ${source.title}...")
+    val results: List<Manga> = try {
+        parser.getList(
+            offset = 0,
+            order = SortOrder.POPULARITY,
+            filter = MangaListFilter(query = query),
+        )
+    } catch (e: Exception) {
+        println("Erro ao buscar na fonte: ${e.message}")
+        return@runBlocking
+    }
+
+    if (results.isEmpty()) {
+        println("Nenhum manga encontrado para '$query'.")
+        return@runBlocking
+    }
+
+    results.take(20).forEachIndexed { idx, manga ->
+        println("${idx + 1}. ${manga.title}")
+    }
+
+    print("\nEscolha o numero do manga: ")
+    val mangaIndex = readlnOrNull()?.trim()?.toIntOrNull()?.minus(1)
+    if (mangaIndex == null || mangaIndex !in results.take(20).indices) {
+        println("Selecao invalida.")
+        return@runBlocking
+    }
+
+    val selectedManga = results[mangaIndex]
+    println("Carregando detalhes e capitulos de '${selectedManga.title}'...")
+    val details = try {
+        parser.getDetails(selectedManga)
+    } catch (e: Exception) {
+        println("Erro ao carregar detalhes: ${e.message}")
+        return@runBlocking
+    }
+
+    val chapters: List<MangaChapter> = details.chapters.orEmpty()
+    if (chapters.isEmpty()) {
+        println("Nenhum capitulo encontrado.")
+        return@runBlocking
+    }
+
+    println("\nCapitulos disponiveis (${chapters.size}):")
+    chapters.forEachIndexed { idx, ch ->
+        val title = ch.title?.takeIf { it.isNotBlank() } ?: "Capitulo ${ch.number}"
+        println("${idx + 1}. $title")
+    }
+
+    print("\nQuais capitulos baixar? (ex: all, 1-5, 1,3,5): ")
+    val chInput = readlnOrNull().orEmpty()
+    val selectedIndices = parseChapterSelection(chInput, chapters.size)
+    if (selectedIndices.isEmpty()) {
+        println("Nenhum capitulo selecionado.")
+        return@runBlocking
+    }
+
+    val outDir = File("downloads", sanitizeFileName(details.title))
+    outDir.mkdirs()
+    println("Salvando em: ${outDir.absolutePath}\n")
+
+    for (idx in selectedIndices) {
+        val chapter = chapters[idx]
+        val chName = sanitizeFileName(chapter.title?.takeIf { it.isNotBlank() } ?: "Cap_${chapter.number}")
+        val cbzFile = File(outDir, "${String.format("%04d", idx + 1)}_$chName.cbz")
+        println("Baixando [${idx + 1}/${chapters.size}] $chName...")
+
+        val pages = try {
+            parser.getPages(chapter)
+        } catch (e: Exception) {
+            println("  Erro ao listar paginas: ${e.message}")
+            continue
+        }
+
+        if (pages.isEmpty()) {
+            println("  Nenhuma pagina encontrada.")
+            continue
+        }
+
+        ZipOutputStream(FileOutputStream(cbzFile)).use { zip ->
+            pages.forEachIndexed { pageIdx, page ->
+                val imageUrl = try {
+                    parser.getPageUrl(page)
+                } catch (e: Exception) {
+                    println("  Erro ao obter URL da pagina ${pageIdx + 1}: ${e.message}")
+                    return@forEachIndexed
+                }
+
+                val req = Request.Builder()
+                    .url(imageUrl)
+                    .header("Referer", details.publicUrl)
+                    .build()
+
+                try {
+                    context.httpClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) {
+                            println("  Falha HTTP ${resp.code} na pagina ${pageIdx + 1}")
+                            return@use
+                        }
+                        val bytes = resp.body.bytes()
+                        val contentType = resp.header("Content-Type").orEmpty()
+                        val ext = when {
+                            contentType.contains("png") -> "png"
+                            contentType.contains("webp") -> "webp"
+                            else -> "jpg"
+                        }
+                        val entryName = "${String.format("%03d", pageIdx + 1)}.$ext"
+                        zip.putNextEntry(ZipEntry(entryName))
+                        zip.write(bytes)
+                        zip.closeEntry()
+                    }
+                } catch (e: Exception) {
+                    println("  Erro ao baixar pagina ${pageIdx + 1}: ${e.message}")
+                }
+            }
+        }
+        println("  Salvo: ${cbzFile.name} (${pages.size} paginas)")
+    }
+
+    println("\nConcluido!")
+}

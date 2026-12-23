@@ -1,0 +1,18 @@
+# Gradle & Build
+.gradle/
+build/
+out/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# User runtime data (never commit personal downloads, backups, or logs)
+downloads/
+logs/
+futon-backup-cache.json
+*.log
+*.cbz
+*.epub
+*.tmp
