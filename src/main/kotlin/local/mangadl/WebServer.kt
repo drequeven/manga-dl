@@ -23,6 +23,25 @@ class WebServer(
     private val downloadManager: DownloadManager,
 ) {
     private val wntlClient = WntlClient(context)
+    private val adultSources by lazy {
+        context.parsers.sources.filter { it.contentType.name == "HENTAI" ||
+            isAdult(JSONObject().put("name", it.name).put("title", it.title)) }.map { it.name }.toSet()
+    }
+
+    private fun HttpExchange.mode() = requestHeaders.getFirst("X-Content-Mode") ?: "filtered"
+    private fun HttpExchange.hidden(item: JSONObject) = mode() != "all" && (
+        item.optString("source") in adultSources || isAdult(item) ||
+            (mode() == "strict" && !item.optString("contentRating").equals("SAFE", true))
+        )
+
+    private fun localDirectory(item: JSONObject): File {
+        val root = downloadManager.rootDownloadsDir.canonicalFile
+        val name = item.optString("localDir")
+        val dir = if (name.isBlank()) bookDirectory(root, item) else File(root, name)
+        require(dir.canonicalFile.parentFile == root)
+        return dir.canonicalFile
+    }
+
     private lateinit var server: HttpServer
     var port: Int = 8080
         private set
@@ -101,6 +120,7 @@ class WebServer(
             context.parsers.sources
                 .asSequence()
                 .filter { !it.isBroken }
+                .filter { ex.mode() == "all" || it.name !in adultSources }
                 .filter { lang.isEmpty() || it.locale.lowercase().startsWith(lang) }
                 .filter {
                     q.isEmpty() ||
@@ -135,6 +155,8 @@ class WebServer(
             val source = context.parsers.findSource(sourceName)
                 ?: return sendError(ex, 400, "Fonte '$sourceName' não encontrada")
 
+            if (ex.mode() != "all" && source.name in adultSources)
+                return sendJson(ex, 200, JSONObject().put("items", JSONArray()).put("rawCount", 0))
             val parser = context.newParserInstance(source)
             val order = SortOrder.entries.find { it.name == orderName }
                 ?: parser.availableSortOrders.firstOrNull()
@@ -150,7 +172,7 @@ class WebServer(
 
             val arr = JSONArray()
             list.forEach { arr.put(mangaToJson(it)) }
-            sendJson(ex, 200, JSONObject().put("items", arr))
+            sendJson(ex, 200, JSONObject().put("items", arr).put("rawCount", list.size))
         } catch (e: Exception) {
             AppLogger.error("SEARCH", "Erro ao buscar catálogo: ${e.message}", e)
             sendError(ex, 500, e.message ?: "Erro ao buscar catálogo")
@@ -190,13 +212,15 @@ class WebServer(
         }
         try {
             val body = JSONObject(ex.requestBody.use { it.readBytes() }.toString(Charsets.UTF_8))
-            val mangaTitleFallback = body.optString("title", "Sem título")
+            if (ex.hidden(body)) return sendError(ex, 403, "Obra oculta pelo filtro de conteúdo")
+            val directory = localDirectory(body)
 
             val details = try {
+                if (body.optString("source") == "LOCAL") error("Biblioteca local")
                 val baseManga = downloadManager.mangaFromJson(body)
                 runBlocking { context.fetchDetailsWithFallback(baseManga) }
             } catch (onlineErr: Exception) {
-                val localFiles = downloadManager.listLocalCbzChapters(mangaTitleFallback)
+                val localFiles = downloadManager.listLocalCbzChapters(directory)
                 if (localFiles.isEmpty()) throw onlineErr
 
                 val chaptersArr = JSONArray()
@@ -223,10 +247,12 @@ class WebServer(
                 return
             }
 
+            if (ex.hidden(details.record())) return sendError(ex, 403, "Obra oculta pelo filtro de conteúdo")
+            val chapterDir = if (body.has("localDir")) directory else localDirectory(details.record())
             val chaptersArr = JSONArray()
             details.chapters.orEmpty().forEachIndexed { idx, ch ->
                 val chTitle = ch.title?.takeIf { it.isNotBlank() } ?: "Capítulo ${ch.number}"
-                val localCbz = downloadManager.findLocalCbz(details.title, idx, ch.title)
+                val localCbz = downloadManager.findLocalCbz(chapterDir, idx, ch.title?.takeIf { it.isNotBlank() } ?: "Cap_${ch.number}")
                 chaptersArr.put(
                     JSONObject()
                         .put("index", idx)
@@ -243,6 +269,7 @@ class WebServer(
             }
 
             val resp = mangaToJson(details)
+                .put("localDir", body.opt("localDir"))
                 .put("description", details.description.orEmpty())
                 .put("chapters", chaptersArr)
 
@@ -276,6 +303,7 @@ class WebServer(
 
             val baseManga = downloadManager.mangaFromJson(mangaJson)
             val details = runBlocking { context.fetchDetailsWithFallback(baseManga) }
+            if (ex.hidden(details.record())) return sendError(ex, 403, "Obra oculta pelo filtro de conteúdo")
             val selectedChapters = details.chapters.orEmpty()
                 .mapIndexedNotNull { idx, ch ->
                     if (ch.id in requestedIds || idx in requestedIndices) IndexedChapter(idx, ch) else null
@@ -309,7 +337,8 @@ class WebServer(
             var count = 0
             for (i in 0 until items.length()) {
                 val mangaJson = items.optJSONObject(i) ?: continue
-                downloadManager.enqueueFullMangaAsync(mangaJson, compression)
+                if (ex.hidden(mangaJson)) continue
+                downloadManager.enqueueFullMangaAsync(mangaJson, compression, ex.mode())
                 count++
             }
             sendJson(ex, 200, JSONObject().put("queued", count))
@@ -326,20 +355,20 @@ class WebServer(
         try {
             val body = JSONObject(ex.requestBody.use { it.readBytes() }.toString(Charsets.UTF_8))
             val mangaJson = body.getJSONObject("manga")
-            val mangaTitle = mangaJson.optString("title", "Sem título")
+            if (ex.hidden(mangaJson)) return sendError(ex, 403, "Obra oculta pelo filtro de conteúdo")
             val chapterIndex = body.optInt("chapterIndex", -1)
             val chapterId = body.opt("chapterId")?.toString()?.toLongOrNull()
             val chapterTitle = body.optString("chapterTitle", "")
             val explicitLocalFile = body.optString("localFile", "")
 
             // 1) Prioritize downloaded local CBZ if available
-            val mangaDir = File(downloadManager.rootDownloadsDir, sanitizeFileName(mangaTitle))
+            val mangaDir = localDirectory(mangaJson)
             val localFile: File? = when {
                 explicitLocalFile.isNotBlank() -> {
                     val f = File(mangaDir, explicitLocalFile).canonicalFile
-                    if (f.path.startsWith(mangaDir.canonicalPath) && f.exists() && f.length() > 0L) f else null
+                    if (f.parentFile == mangaDir && f.extension.equals("cbz", true) && f.length() > 0L) f else null
                 }
-                chapterIndex >= 0 -> downloadManager.findLocalCbz(mangaTitle, chapterIndex, chapterTitle)
+                chapterIndex >= 0 -> downloadManager.findLocalCbz(mangaDir, chapterIndex, chapterTitle)
                 else -> null
             }
 
@@ -355,7 +384,7 @@ class WebServer(
                 }
                 if (entries.isNotEmpty()) {
                     val pagesArr = JSONArray()
-                    val encManga = URLEncoder.encode(mangaTitle, Charsets.UTF_8)
+                    val encManga = URLEncoder.encode(mangaDir.name, Charsets.UTF_8)
                     val encFile = URLEncoder.encode(localFile.name, Charsets.UTF_8)
                     for (entryName in entries) {
                         val encEntry = URLEncoder.encode(entryName, Charsets.UTF_8)
@@ -377,6 +406,7 @@ class WebServer(
             val baseManga = downloadManager.mangaFromJson(mangaJson)
             val parser = context.parserFor(baseManga.source)
             val details = runBlocking { context.fetchDetailsWithFallback(baseManga) }
+            if (ex.hidden(details.record())) return sendError(ex, 403, "Obra oculta pelo filtro de conteúdo")
             val chapters = details.chapters.orEmpty()
             val targetChapter = chapters.find { chapterId != null && it.id == chapterId }
                 ?: chapters.getOrNull(chapterIndex)
@@ -417,9 +447,9 @@ class WebServer(
                 return
             }
 
-            val mangaDir = File(downloadManager.rootDownloadsDir, sanitizeFileName(mangaTitle)).canonicalFile
+            val mangaDir = localDirectory(JSONObject().put("localDir", mangaTitle))
             val cbzFile = File(mangaDir, fileName).canonicalFile
-            if (!cbzFile.path.startsWith(mangaDir.path) || !cbzFile.exists()) {
+            if (cbzFile.parentFile != mangaDir || !cbzFile.extension.equals("cbz", true) || !cbzFile.isFile) {
                 sendText(ex, 404, "CBZ not found")
                 return
             }
@@ -479,9 +509,9 @@ class WebServer(
         try {
             val body = JSONObject(ex.requestBody.use { it.readBytes() }.toString(Charsets.UTF_8))
             val id = body.optString("id", "").trim()
-            val job = downloadManager.retryJob(id)
+            val job = downloadManager.retryNovel(id, wntlClient) ?: downloadManager.retryJob(id, ex.mode())?.toJson()
                 ?: return sendError(ex, 404, "Download '$id' não encontrado")
-            sendJson(ex, 200, JSONObject().put("job", job.toJson()))
+            sendJson(ex, 200, JSONObject().put("job", job))
         } catch (e: Exception) {
             sendError(ex, 500, e.message ?: "Erro ao retomar download")
         }
@@ -625,6 +655,7 @@ class WebServer(
         try {
             val body = JSONObject(ex.requestBody.use { it.readBytes() }.toString(Charsets.UTF_8))
             val novelJson = body.getJSONObject("novel")
+            if (ex.hidden(novelJson)) return sendError(ex, 403, "Obra oculta pelo filtro de conteúdo")
             val chaptersArr = body.getJSONArray("chapters")
             val list = mutableListOf<JSONObject>()
             for (i in 0 until chaptersArr.length()) {
@@ -661,16 +692,7 @@ class WebServer(
         }
     }
 
-    private fun mangaToJson(m: Manga): JSONObject = JSONObject()
-        .put("id", m.id.toString())
-        .put("title", m.title)
-        .put("altTitle", m.altTitles.joinToString(", "))
-        .put("url", m.url)
-        .put("publicUrl", m.publicUrl)
-        .put("coverUrl", m.largeCoverUrl ?: m.coverUrl.orEmpty())
-        .put("source", m.source.name)
-        .put("authors", m.authors.joinToString(", "))
-        .put("state", m.state?.name.orEmpty())
+    private fun mangaToJson(m: Manga) = m.record()
 
     private fun parseQuery(rawQuery: String?): Map<String, String> {
         if (rawQuery.isNullOrBlank()) return emptyMap()
@@ -687,6 +709,18 @@ class WebServer(
     }
 
     private fun sendJson(ex: HttpExchange, status: Int, json: JSONObject) {
+        if (ex.mode() != "all") {
+            for (key in listOf("items", "jobs", "categories")) {
+                val rows = json.optJSONArray(key) ?: continue
+                val visible = JSONArray()
+                for (i in 0 until rows.length()) {
+                    val row = rows.optJSONObject(i) ?: continue
+                    if (if (key == "categories") !isAdult(row) else !ex.hidden(row)) visible.put(row)
+                }
+                json.put(key, visible)
+            }
+        }
+        ex.responseHeaders.set("Cache-Control", "no-store")
         val bytes = json.toString().toByteArray(Charsets.UTF_8)
         ex.responseHeaders.set("Content-Type", "application/json; charset=utf-8")
         ex.sendResponseHeaders(status, bytes.size.toLong())

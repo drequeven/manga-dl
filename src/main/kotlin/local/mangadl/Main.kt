@@ -50,9 +50,18 @@ fun main(args: Array<String>) {
 
     val context = CliMangaLoaderContext()
     val downloadManager = DownloadManager(context)
+    AppLogger.info("PAGES", PageEngine.status())
+    val telegramToken = System.getenv("TELEGRAM_BOT_TOKEN")?.trim().orEmpty()
+    check(!args.contains("--telegram") || telegramToken.isNotEmpty()) { "TELEGRAM_BOT_TOKEN não definido." }
+    if (telegramToken.isNotEmpty()) {
+        val bot = TelegramBot(context, downloadManager, telegramToken)
+        bot.start()
+        Runtime.getRuntime().addShutdownHook(Thread { bot.stop() })
+        println(" Bot do Telegram ativo (long polling).")
+    }
+
     val webServer = WebServer(context, downloadManager)
     webServer.start(8080)
-
     val url = "http://127.0.0.1:${webServer.port}"
     println("==================================================")
     println(" Futon Web Catalog rodando em: $url")
@@ -73,7 +82,8 @@ fun main(args: Array<String>) {
 
 private fun runCli() = runBlocking {
     val context = CliMangaLoaderContext()
-    val allSources = context.parsers.sources.filter { !it.isBroken }
+    val allSources = context.parsers.sources.filter { !it.isBroken && it.contentType.name != "HENTAI" &&
+        !isAdult(org.json.JSONObject().put("title", it.title).put("source", it.name)) }
 
     println("=== Futon / Kotatsu Manga Downloader CLI ===")
     print("Filtrar fontes por idioma (ex: pt, en, es, ou Enter para todos): ")
@@ -130,7 +140,7 @@ private fun runCli() = runBlocking {
             offset = 0,
             order = SortOrder.POPULARITY,
             filter = MangaListFilter(query = query),
-        )
+        ).filterNot { isAdult(it.record()) }
     } catch (e: Exception) {
         println("Erro ao buscar na fonte: ${e.message}")
         return@runBlocking
@@ -161,6 +171,7 @@ private fun runCli() = runBlocking {
         return@runBlocking
     }
 
+    if (isAdult(details.record())) return@runBlocking println("Obra oculta pelo filtro de conteúdo")
     val chapters: List<MangaChapter> = details.chapters.orEmpty()
     if (chapters.isEmpty()) {
         println("Nenhum capitulo encontrado.")
@@ -181,8 +192,8 @@ private fun runCli() = runBlocking {
         return@runBlocking
     }
 
-    val outDir = File("downloads", sanitizeFileName(details.title))
-    outDir.mkdirs()
+    val outDir = bookDirectory(File("downloads"), details.record()).apply { mkdirs() }
+    File(outDir, "metadata.json").writeSafely(details.record().toString(2))
     println("Salvando em: ${outDir.absolutePath}\n")
 
     for (idx in selectedIndices) {
@@ -203,7 +214,9 @@ private fun runCli() = runBlocking {
             continue
         }
 
-        ZipOutputStream(FileOutputStream(cbzFile)).use { zip ->
+        val temp = File.createTempFile(".cli-", ".tmp", outDir)
+        var saved = 0
+        ZipOutputStream(FileOutputStream(temp)).use { zip ->
             pages.forEachIndexed { pageIdx, page ->
                 val imageUrl = try {
                     parser.getPageUrl(page)
@@ -234,12 +247,19 @@ private fun runCli() = runBlocking {
                         zip.putNextEntry(ZipEntry(entryName))
                         zip.write(bytes)
                         zip.closeEntry()
+                        saved++
                     }
                 } catch (e: Exception) {
                     println("  Erro ao baixar pagina ${pageIdx + 1}: ${e.message}")
                 }
             }
         }
+        if (saved != pages.size) {
+            temp.delete()
+            println("  Download incompleto. CBZ anterior preservado.")
+            continue
+        }
+        temp.publishTo(cbzFile)
         println("  Salvo: ${cbzFile.name} (${pages.size} paginas)")
     }
 

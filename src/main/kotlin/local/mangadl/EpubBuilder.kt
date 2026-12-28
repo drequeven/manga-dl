@@ -26,8 +26,7 @@ object EpubBuilder {
         val safeAuthor = escapeXml(author.ifBlank { "Unknown" })
         val safeDesc = escapeXml(description)
 
-        val tmpFile = File(outputFile.parentFile, "${outputFile.name}.tmp")
-        if (tmpFile.exists()) tmpFile.delete()
+        val tmpFile = File.createTempFile(".book-", ".tmp", outputFile.parentFile)
 
         ZipOutputStream(FileOutputStream(tmpFile)).use { zip ->
             // 1. mimetype MUST be first and STORED (uncompressed)
@@ -180,8 +179,7 @@ $spineItems  </spine>
             )
         }
 
-        if (outputFile.exists()) outputFile.delete()
-        tmpFile.renameTo(outputFile)
+        tmpFile.publishTo(outputFile)
     }
 
     private fun writeTextEntry(zip: ZipOutputStream, path: String, content: String) {

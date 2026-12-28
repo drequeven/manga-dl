@@ -57,6 +57,9 @@ class WntlClient(private val context: CliMangaLoaderContext) {
                         .put("coverUrl", fullCover)
                         .put("description", n.optString("description", ""))
                         .put("genre", n.optString("genre", ""))
+                        .put("tags", n.opt("tags"))
+                        .put("isAdult", n.optBoolean("adult") || n.optBoolean("isAdult") || n.optBoolean("nsfw"))
+                        .put("contentRating", n.optString("contentRating", n.optString("content_rating")))
                         .put("status", n.optString("status", ""))
                         .put("chapterCount", n.optInt("chapterCount", 0))
                         .put("publicUrl", "$baseUrl/series/${n.optString("id", "")}")
@@ -76,7 +79,7 @@ class WntlClient(private val context: CliMangaLoaderContext) {
             .header("User-Agent", context.getDefaultUserAgent())
             .build()
 
-        val cacheDir = File(File(rootDownloadsDir, sanitizeFileName(novelTitle)), ".novel_cache")
+        val cacheDir = File(bookDirectory(rootDownloadsDir, novelRecord(novelId, novelTitle)), ".novel_cache")
 
         context.httpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) {
@@ -106,7 +109,7 @@ class WntlClient(private val context: CliMangaLoaderContext) {
     }
 
     fun fetchChapterMarkdown(novelId: String, file: String, novelTitle: String, rootDownloadsDir: File): Pair<String, String> {
-        val cacheDir = File(File(rootDownloadsDir, sanitizeFileName(novelTitle)), ".novel_cache")
+        val cacheDir = File(bookDirectory(rootDownloadsDir, novelRecord(novelId, novelTitle)), ".novel_cache")
         val cachedFile = File(cacheDir, sanitizeFileName(file))
         if (cachedFile.exists() && cachedFile.length() > 0L) {
             return "local" to cachedFile.readText(Charsets.UTF_8)

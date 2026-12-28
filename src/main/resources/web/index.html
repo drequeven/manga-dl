@@ -533,6 +533,10 @@
       display: none;
       box-shadow: 0 10px 30px rgba(0,0,0,0.4);
     }
+    .edition { margin: auto 8px 10px; padding: 7px; max-width: calc(100% - 16px); font-size: 12px; }
+    .filter-label { display:flex; gap:8px; align-items:center; font-size:13px; color:var(--muted); }
+    #aliases { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px; align-items:center; }
+    #aliases:empty { display:none; }
   </style>
 </head>
 <body>
@@ -546,6 +550,13 @@
       <button class="tab-btn" data-tab="downloads">Downloads <span class="badge" id="dlBadge">0</span></button>
       <button class="tab-btn" data-tab="logs">Logs <span class="badge" id="logErrBadge" style="display:none; background:rgba(239,68,68,0.75);">0</span></button>
     </nav>
+    <label class="filter-label">Conteúdo
+      <select id="contentMode" autocomplete="off" title="O bloqueio usa os dados informados por cada fonte. No modo estrito, obras sem classificação ficam ocultas.">
+        <option value="filtered" selected>Bloquear +18</option>
+        <option value="strict">Só classificação livre</option>
+        <option value="all">Mostrar tudo (+18)</option>
+      </select>
+    </label>
     <div>
       <input type="file" id="backupFileInput" accept=".zip,.bk" style="display:none" />
       <button class="btn btn-secondary" onclick="document.getElementById('backupFileInput').click()">Importar Backup Futon (.zip)</button>
@@ -592,7 +603,9 @@
         <button class="btn" id="searchBtn" onclick="searchCatalog(false)">Buscar</button>
         <button class="btn btn-secondary btn-sm" id="stopSearchBtn" style="display:none; border-color:var(--danger); color:#fca5a5;" onclick="stopCatalogSearch()">Parar</button>
         <button class="btn btn-secondary btn-sm" onclick="selectVisibleCards('catalog')">Selecionar visíveis</button>
+        <label class="filter-label"><input type="checkbox" id="groupTitles" checked /> Agrupar versões</label>
       </div>
+      <div id="aliases"></div>
       <div id="catalogSearchStatus" style="display:none; color:var(--muted); font-size:13px; margin-bottom:14px;"></div>
 
       <div id="catalogGrid" class="grid"></div>
@@ -790,9 +803,138 @@
     let readerPages = [];
     let readerSinglePageIdx = 0;
 
-    function mangaKey(item) {
-      return `${item.source}::${item.url}`;
+    const contentMode = document.getElementById('contentMode');
+    contentMode.value = sessionStorage.getItem('nextContentMode') || 'filtered';
+    sessionStorage.removeItem('nextContentMode');
+    const activeMode = contentMode.value;
+    contentMode.onchange = () => {
+      // Discard previously loaded covers, selections and pending responses.
+      sessionStorage.setItem('nextContentMode', contentMode.value);
+      sessionStorage.setItem('nextTab', document.querySelector('.tab-btn.active').dataset.tab);
+      location.reload();
+    };
+    function apiFetch(url, options = {}) {
+      return window.fetch(url, {...options, headers: {...options.headers, 'X-Content-Mode': activeMode}});
     }
+
+    function mangaKey(item) {
+      return JSON.stringify([item.source, String(item.id || '0') === '0' ? item.url || item.publicUrl : String(item.id)]);
+    }
+
+    function normalizeName(s) {
+      return String(s || '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+        .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    }
+
+    function namesOf(item) {
+      const aliases = Array.isArray(item.altTitles) && item.altTitles.length ? item.altTitles : String(item.altTitle || '').split(/[;|\n]|, /);
+      return [...new Set([item.title, ...aliases].map(v => String(v || '').trim()).filter(Boolean))];
+    }
+
+    function groupEditions(items, enabled) {
+      const groups = [], index = new Map(), seen = new Set();
+      for (const item of items) {
+        const key = mangaKey(item);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const names = namesOf(item).map(normalizeName).filter(n => n && n !== 'sem titulo');
+        const author = normalizeName(item.authors);
+        const candidates = new Set(names.flatMap(n => index.get(n) || []));
+        let group = enabled && [...candidates].find(g =>
+          !g.some(v => v.source === item.source ||
+            (author && normalizeName(v.authors) && normalizeName(v.authors) !== author)));
+        if (!group) {
+          group = [];
+          groups.push(group);
+        }
+        group.push(item);
+        for (const name of names) {
+          if (!index.has(name)) index.set(name, []);
+          if (!index.get(name).includes(group)) index.get(name).push(group);
+        }
+      }
+      return groups;
+    }
+
+    let catalogRows = [];
+    const preferredVersions = new Set();
+    function displayGroups(rows, grid, visible, badge, enabled) {
+      const groups = groupEditions(rows, enabled);
+      visible.length = 0;
+      grid.replaceChildren();
+      groups.forEach((versions, index) => {
+        function cardFor(item) {
+          visible[index] = item;
+          const card = createMangaCard(item, badge(item));
+          if (versions.length > 1) {
+            const select = document.createElement('select');
+            select.className = 'edition';
+            select.setAttribute('aria-label', 'Selecionar versão de ' + item.title);
+            versions.forEach((v, i) => select.add(new Option(
+              versions.length + ' versões · ' + v.source + ' · ' + v.title, i)));
+            select.value = versions.indexOf(item);
+            select.onclick = e => e.stopPropagation();
+            select.onchange = () => {
+              const next = versions[Number(select.value)];
+              versions.forEach(v => preferredVersions.delete(mangaKey(v)));
+              preferredVersions.add(mangaKey(next));
+              if (selectedMangas.delete(mangaKey(item))) selectedMangas.set(mangaKey(next), next);
+              card.replaceWith(cardFor(next));
+              updateBatchBar();
+            };
+            card.appendChild(select);
+          }
+          return card;
+        }
+        grid.appendChild(cardFor(versions.find(v => preferredVersions.has(mangaKey(v))) ||
+          versions.find(v => selectedMangas.has(mangaKey(v))) || versions[0]));
+      });
+    }
+
+    let renderTimer;
+    function queueCatalogRender() {
+      if (!renderTimer) renderTimer = setTimeout(renderCatalog, 350);
+    }
+
+    function renderCatalog() {
+      clearTimeout(renderTimer);
+      renderTimer = null;
+      displayGroups(catalogRows, document.getElementById('catalogGrid'), visibleCatalogItems,
+        item => item.authors || item.state, document.getElementById('groupTitles').checked);
+      suggestAliases();
+    }
+
+    function suggestAliases() {
+      const field = document.getElementById('catalogQuery');
+      const q = normalizeName(field.value);
+      const el = document.getElementById('aliases');
+      el.replaceChildren();
+      if (!q) return;
+      const matches = new Map();
+      for (const row of [...catalogRows, ...backupData.items, ...(libraryData.items || [])]) {
+        const names = namesOf(row);
+        if (!names.some(n => normalizeName(n) === q)) continue;
+        for (const name of names) {
+          const key = normalizeName(name);
+          if (key && key !== q) matches.set(key, name);
+        }
+      }
+      if (matches.size) el.textContent = 'Buscar também por';
+      for (const name of [...matches.values()].slice(0, 8)) {
+        const btn = document.createElement('button');
+        btn.className = 'btn btn-secondary btn-sm';
+        btn.textContent = name;
+        btn.onclick = () => {
+          field.value = name;
+          if (document.getElementById('searchBtn').disabled) {
+            showToast('Nome preenchido. Pare a pesquisa atual ou aguarde e clique em Buscar.');
+          } else searchCatalog(false);
+        };
+        el.appendChild(btn);
+      }
+    }
+    document.getElementById('catalogQuery').addEventListener('input', suggestAliases);
+    document.getElementById('groupTitles').onchange = () => { renderCatalog(); renderBackup(); };
 
     // Tabs
     document.querySelectorAll('.tab-btn').forEach(btn => {
@@ -873,7 +1015,7 @@
       const btn = document.getElementById('batchDownloadBtn');
       btn.disabled = true;
       try {
-        const res = await fetch('/api/download-batch', {
+        const res = await apiFetch('/api/download-batch', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ items, compression })
@@ -910,7 +1052,7 @@
     async function uploadBackupFile(file) {
       showToast('Importando backup do Futon...');
       try {
-        const res = await fetch('/api/backup/import', {
+        const res = await apiFetch('/api/backup/import', {
           method: 'POST',
           body: await file.arrayBuffer()
         });
@@ -927,7 +1069,7 @@
 
     async function loadCachedBackup() {
       try {
-        const res = await fetch('/api/backup');
+        const res = await apiFetch('/api/backup');
         backupData = await res.json();
         renderBackup();
       } catch (_) {}
@@ -970,23 +1112,17 @@
           if (!(item.categoryIds || []).includes(catId)) return false;
         }
         if (q) {
-          const hay = `${item.title} ${item.altTitle || ''} ${item.source}`.toLowerCase();
-          if (!hay.includes(q)) return false;
+          const hay = [...namesOf(item), item.source, item.authors].map(normalizeName);
+          if (!hay.some(n => n.includes(normalizeName(q)))) return false;
         }
         return true;
       });
 
-      visibleBackupItems = filtered;
-      countEl.textContent = `${filtered.length} mangás`;
-      gridEl.innerHTML = '';
+      displayGroups(filtered, gridEl, visibleBackupItems,
+        item => (item.categoryNames || []).join(', ') || (item.inHistory ? 'Histórico' : ''),
+        document.getElementById('groupTitles').checked);
+      countEl.textContent = visibleBackupItems.length + ' obras · ' + filtered.length + ' versões';
       emptyEl.style.display = filtered.length ? 'none' : 'block';
-
-      filtered.forEach(item => {
-        const sub = (item.categoryNames && item.categoryNames.length)
-          ? item.categoryNames.join(', ')
-          : (item.inHistory ? 'Histórico' : '');
-        gridEl.appendChild(createMangaCard(item, sub));
-      });
     }
 
     function createMangaCard(item, extraBadge) {
@@ -1026,7 +1162,7 @@
     // Sources & Catalog
     async function loadSources() {
       const lang = document.getElementById('langSelect').value;
-      const res = await fetch(`/api/sources?lang=${encodeURIComponent(lang)}`);
+      const res = await apiFetch(`/api/sources?lang=${encodeURIComponent(lang)}`);
       const data = await res.json();
       allSources = data.sources || [];
       renderSourceDropdown();
@@ -1077,6 +1213,7 @@
     async function searchCatalog(append) {
       const source = document.getElementById('sourceSelect').value;
       if (!source) return alert('Selecione uma fonte.');
+      if (document.getElementById('searchBtn').disabled) return;
       const q = document.getElementById('catalogQuery').value.trim();
       const order = document.getElementById('orderSelect').value;
       const btn = document.getElementById('searchBtn');
@@ -1093,6 +1230,7 @@
         const controller = new AbortController();
         searchAbortController = controller;
 
+        catalogRows = [];
         visibleCatalogItems = [];
         document.getElementById('catalogGrid').innerHTML = '';
         document.getElementById('catalogEmpty').style.display = 'none';
@@ -1127,14 +1265,14 @@
             controller.signal.addEventListener('abort', onOuterAbort, { once: true });
             try {
               const url = `/api/search?source=${encodeURIComponent(src.name)}&q=${encodeURIComponent(q)}&offset=0&order=${encodeURIComponent(order)}`;
-              const res = await fetch(url, { signal: reqAbort.signal });
+              const res = await apiFetch(url, { signal: reqAbort.signal });
               if (res.ok) {
                 const data = await res.json();
                 const items = data.items || [];
                 if (items.length > 0 && !controller.signal.aborted) {
-                  visibleCatalogItems = visibleCatalogItems.concat(items);
+                  catalogRows.push(...items);
                   found += items.length;
-                  items.forEach(item => grid.appendChild(createMangaCard(item, item.state)));
+                  queueCatalogRender();
                 }
               }
             } catch (_) {
@@ -1151,6 +1289,8 @@
         try {
           await Promise.all(Array.from({ length: Math.min(concurrency, targets.length) }, () => worker()));
         } finally {
+          if (searchAbortController && searchAbortController !== controller) return;
+          renderCatalog();
           const wasAborted = controller.signal.aborted;
           if (searchAbortController === controller) searchAbortController = null;
           btn.disabled = false;
@@ -1158,7 +1298,7 @@
           stopBtn.style.display = 'none';
           statusEl.textContent = wasAborted
             ? `Busca interrompida em ${done}/${targets.length} fonte(s) • ${found} resultado(s).`
-            : `Busca concluída em ${done}/${targets.length} fonte(s) • ${found} resultado(s) encontrado(s).`;
+            : 'Busca concluída em ' + done + '/' + targets.length + ' fontes · ' + visibleCatalogItems.length + ' obras · ' + found + ' versões.';
           document.getElementById('catalogEmpty').style.display = (grid.children.length === 0) ? 'block' : 'none';
         }
         return;
@@ -1167,6 +1307,7 @@
       statusEl.style.display = 'none';
       if (!append) {
         currentOffset = 0;
+        catalogRows = [];
         visibleCatalogItems = [];
         document.getElementById('catalogGrid').innerHTML = '';
       }
@@ -1175,18 +1316,17 @@
       btn.textContent = 'Buscando...';
       try {
         const url = `/api/search?source=${encodeURIComponent(source)}&q=${encodeURIComponent(q)}&offset=${currentOffset}&order=${encodeURIComponent(order)}`;
-        const res = await fetch(url);
+        const res = await apiFetch(url);
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Erro na busca');
 
         const items = data.items || [];
-        visibleCatalogItems = visibleCatalogItems.concat(items);
+        catalogRows.push(...items);
         const grid = document.getElementById('catalogGrid');
-        items.forEach(item => grid.appendChild(createMangaCard(item, item.state)));
-
-        currentOffset += items.length;
+        renderCatalog();
+        currentOffset += data.rawCount ?? items.length;
         document.getElementById('catalogEmpty').style.display = (grid.children.length === 0) ? 'block' : 'none';
-        document.getElementById('loadMoreBtn').style.display = items.length >= 10 ? 'inline-flex' : 'none';
+        document.getElementById('loadMoreBtn').style.display = (data.rawCount ?? items.length) >= 10 ? 'inline-flex' : 'none';
       } catch (err) {
         alert('Erro ao buscar: ' + err.message);
       } finally {
@@ -1217,7 +1357,7 @@
       updateSelectedCount();
 
       try {
-        const res = await fetch('/api/manga/details', {
+        const res = await apiFetch('/api/manga/details', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(item)
@@ -1326,7 +1466,7 @@
         if (currentModalType === 'novel') {
           const indices = checked.map(c => Number(c.dataset.index));
           const selected = indices.map(i => currentChapters[i]).filter(Boolean);
-          const res = await fetch('/api/novels/wntl/download', {
+          const res = await apiFetch('/api/novels/wntl/download', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ novel: currentModalManga, chapters: selected })
@@ -1343,7 +1483,7 @@
         const ids = checked.map(c => String(c.value));
         const indices = checked.map(c => Number(c.dataset.index));
         const compression = document.getElementById('compressionSelect').value;
-        const res = await fetch('/api/download', {
+        const res = await apiFetch('/api/download', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ manga: currentModalManga, chapterIds: ids, chapterIndices: indices, compression })
@@ -1368,7 +1508,7 @@
       const grid = document.getElementById('wntlGrid');
       grid.innerHTML = '<div class="empty">Carregando catálogo da WNTL...</div>';
       try {
-        const res = await fetch('/api/novels/wntl');
+        const res = await apiFetch('/api/novels/wntl');
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Erro ao carregar WNTL');
         wntlNovels = data.items || [];
@@ -1386,7 +1526,7 @@
 
       const list = wntlNovels.filter(n => {
         if (!q) return true;
-        return `${n.title} ${n.altTitle || ''} ${n.author || ''} ${n.genre || ''}`.toLowerCase().includes(q);
+        return [...namesOf(n), n.author, n.genre].some(v => normalizeName(v).includes(normalizeName(q)));
       });
 
       countEl.textContent = `${list.length} novel(s)`;
@@ -1429,7 +1569,7 @@
       updateSelectedCount();
 
       try {
-        const res = await fetch(`/api/novels/wntl/chapters?id=${encodeURIComponent(item.id)}&title=${encodeURIComponent(item.title)}`);
+        const res = await apiFetch(`/api/novels/wntl/chapters?id=${encodeURIComponent(item.id)}&title=${encodeURIComponent(item.title)}`);
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Falha ao carregar capítulos');
         currentChapters = data.chapters || [];
@@ -1500,7 +1640,7 @@
       applyNovelTheme();
 
       try {
-        const res = await fetch('/api/novels/wntl/chapter', {
+        const res = await apiFetch('/api/novels/wntl/chapter', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1597,7 +1737,7 @@
       document.getElementById('readerPageInfo').textContent = 'Carregando...';
 
       try {
-        const res = await fetch('/api/reader/pages', {
+        const res = await apiFetch('/api/reader/pages', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1724,7 +1864,7 @@
 
     async function loadLibrary() {
       try {
-        const res = await fetch('/api/library');
+        const res = await apiFetch('/api/library');
         libraryData = await res.json();
         document.getElementById('libBadge').textContent = (libraryData.items || []).length;
         renderLibrary();
@@ -1739,7 +1879,7 @@
 
       const items = (libraryData.items || []).filter(item => {
         if (!q) return true;
-        return `${item.title} ${item.source}`.toLowerCase().includes(q);
+        return [...namesOf(item), item.source].some(v => normalizeName(v).includes(normalizeName(q)));
       });
 
       const shownBytes = items.reduce((acc, it) => acc + (it.sizeBytes || 0), 0);
@@ -1781,7 +1921,7 @@
 
     async function retryJob(id) {
       try {
-        const res = await fetch('/api/downloads/retry', {
+        const res = await apiFetch('/api/downloads/retry', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id })
@@ -1798,7 +1938,7 @@
 
     async function removeJob(id) {
       try {
-        await fetch('/api/downloads/remove', {
+        await apiFetch('/api/downloads/remove', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id })
@@ -1809,7 +1949,7 @@
 
     async function refreshDownloads() {
       try {
-        const res = await fetch('/api/downloads');
+        const res = await apiFetch('/api/downloads');
         const data = await res.json();
         document.getElementById('downloadsRootPath').textContent = 'Pasta: ' + (data.downloadsDir || '');
         const jobs = data.jobs || [];
@@ -1869,7 +2009,7 @@
     }
 
     async function openFolder(path) {
-      await fetch('/api/open-folder', {
+      await apiFetch('/api/open-folder', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ path })
@@ -1881,7 +2021,7 @@
 
     async function loadLogs() {
       try {
-        const res = await fetch('/api/logs');
+        const res = await apiFetch('/api/logs');
         const data = await res.json();
         document.getElementById('logFilePath').textContent = 'Arquivo: ' + (data.logFile || '');
         cachedLogLines = data.lines || [];
@@ -1924,12 +2064,12 @@
     }
 
     async function clearLogs() {
-      await fetch('/api/logs/clear', { method: 'POST' });
+      await apiFetch('/api/logs/clear', { method: 'POST' });
       loadLogs();
     }
 
     async function openLogsFolder() {
-      await fetch('/api/open-logs', { method: 'POST' });
+      await apiFetch('/api/open-logs', { method: 'POST' });
     }
 
     function escapeHtml(str) {
@@ -1946,6 +2086,9 @@
     loadLibrary();
     loadLogs();
     refreshDownloads();
+    const nextTab = sessionStorage.getItem('nextTab');
+    sessionStorage.removeItem('nextTab');
+    if (nextTab) [...document.querySelectorAll('.tab-btn')].find(b => b.dataset.tab === nextTab)?.click();
     setInterval(() => {
       refreshDownloads();
       if (document.getElementById('tab-logs').classList.contains('active')) loadLogs();

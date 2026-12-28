@@ -88,6 +88,7 @@ class InMemoryCookieJar : CookieJar {
 class CliMangaLoaderContext : MangaLoaderContext() {
     override val cookieJar: CookieJar = InMemoryCookieJar()
     private val parserCache = ConcurrentHashMap<String, MangaParser>()
+    internal val downloadLimits = WorkLimits()
 
     private val sourceInterceptor = Interceptor { chain ->
         val request = chain.request()
@@ -131,6 +132,9 @@ class CliMangaLoaderContext : MangaLoaderContext() {
             chain.proceed(newRequest)
         }
 
+        if (response.code == 429) {
+            downloadLimits.throttle(newRequest.url.host, response.header("Retry-After"), source?.name)
+        }
         if (!response.isSuccessful) {
             AppLogger.warn("HTTP", "Status ${response.code} em [${source?.name ?: "-"}] ${newRequest.url}")
         }
@@ -158,6 +162,7 @@ class CliMangaLoaderContext : MangaLoaderContext() {
     override fun getDefaultUserAgent(): String =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
 
+    @Suppress("OVERRIDE_DEPRECATION")
     override suspend fun evaluateJs(script: String): String? {
         AppLogger.warn("JS", "Parser solicitou evaluateJs(script) sem WebView disponível")
         return null

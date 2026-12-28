@@ -24,6 +24,7 @@ object BackupImporter {
         var categoriesArr = JSONArray()
         var favouritesArr = JSONArray()
         var historyArr = JSONArray()
+        var recognized = false
 
         ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
             while (true) {
@@ -32,12 +33,12 @@ object BackupImporter {
                     val key = entry.name.substringAfterLast('/').removeSuffix(".json").lowercase()
                     if (key == "categories" || key == "favourites" || key == "history") {
                         val text = zis.readBytes().toString(Charsets.UTF_8).trim()
-                        if (text.startsWith("[")) {
-                            when (key) {
-                                "categories" -> categoriesArr = JSONArray(text)
-                                "favourites" -> favouritesArr = JSONArray(text)
-                                "history" -> historyArr = JSONArray(text)
-                            }
+                        require(text.startsWith("[")) { "Seção do backup inválida." }
+                        if (key == "favourites" || key == "history") recognized = true
+                        when (key) {
+                            "categories" -> categoriesArr = JSONArray(text)
+                            "favourites" -> favouritesArr = JSONArray(text)
+                            "history" -> historyArr = JSONArray(text)
                         }
                     }
                 }
@@ -45,6 +46,7 @@ object BackupImporter {
             }
         }
 
+        require(recognized) { "O arquivo não contém histórico ou favoritos do Futon." }
         val categoryTitles = mutableMapOf<Long, String>()
         val categoriesOut = JSONArray()
         for (i in 0 until categoriesArr.length()) {
@@ -68,7 +70,7 @@ object BackupImporter {
             val source = mangaObj.optString("source", "")
             val url = mangaObj.optString("url", "")
             val id = mangaObj.opt("id")?.toString() ?: "0"
-            val mapKey = "$source::$url"
+            val mapKey = source + "::" + (id.takeUnless { it == "0" || it.isBlank() } ?: url)
             return itemsByKey.getOrPut(mapKey) {
                 JSONObject()
                     .put("id", id)
@@ -80,6 +82,9 @@ object BackupImporter {
                     .put("source", source)
                     .put("authors", mangaObj.optString("author", ""))
                     .put("state", mangaObj.optString("state", ""))
+                    .put("contentRating", mangaObj.optString("content_rating", mangaObj.optString("contentRating")))
+                    .put("isNsfw", mangaObj.optBoolean("is_nsfw") || mangaObj.optBoolean("isNsfw"))
+                    .put("tags", mangaObj.opt("tags"))
                     .put("categoryIds", JSONArray())
                     .put("categoryNames", JSONArray())
                     .put("inHistory", false)
@@ -137,7 +142,7 @@ object BackupImporter {
             .put("categories", categoriesOut)
             .put("items", itemsArray)
 
-        cacheFile.writeText(result.toString(2), Charsets.UTF_8)
+        cacheFile.writeSafely(result.toString(2))
         return result
     }
 

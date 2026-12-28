@@ -1,5 +1,6 @@
 # Gradle & Build
 .gradle/
+.kotlin/
 build/
 out/
 
@@ -10,9 +11,43 @@ out/
 
 # User runtime data (never commit personal downloads, backups, or logs)
 downloads/
+telegram-data/
 logs/
 futon-backup-cache.json
 *.log
 *.cbz
 *.epub
 *.tmp
+
+# Configuração privada, chaves, backups e artefatos locais
+.env
+.env.*
+*.env
+*.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.bk
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.bak
+*.exe
+*.db
+*.sqlite*
+*.session
+*.session-*
+*.hprof
+hs_err_pid*
+.cache/
+state.json
+rate.json
+backup-futon.json
+downloads-jobs.json
+local.properties
+gradle.properties
+/worker/pages
