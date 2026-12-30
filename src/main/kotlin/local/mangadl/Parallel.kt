@@ -178,7 +178,24 @@ internal class WorkLimits(
     }
 
     // Never hold the shared connection budget during cooldown, image conversion or retry.
+    private val freeWebNovelLock = Mutex()
+    private var nextNovelRequest = System.nanoTime()
+
     suspend fun <T> fetch(name: String, source: String? = null, block: suspend () -> T): T {
+        if (name != NovelSite.FREEWEBNOVEL.host) return fetchLimited(name, source, block)
+        // Share pacing across jobs without occupying a global network slot during the pause.
+        return freeWebNovelLock.withLock {
+            val remaining = nextNovelRequest - System.nanoTime()
+            if (remaining > 0) delay((remaining + 999_999) / 1_000_000)
+            try {
+                fetchLimited(name, source, block)
+            } finally {
+                nextNovelRequest = System.nanoTime() + 300_000_000L
+            }
+        }
+    }
+
+    private suspend fun <T> fetchLimited(name: String, source: String?, block: suspend () -> T): T {
         val gates = setOfNotNull(name, source).sorted().map(::host)
         while (true) {
             val now = System.currentTimeMillis()

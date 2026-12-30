@@ -323,7 +323,9 @@ class DownloadManager(
                                         try {
                                             val (_, md) = waitingForSource({ seconds ->
                                                 updateProgress("message", "${from.source} pediu uma pausa. Continuo em ${seconds}s (${downloaded.size}/${chapters.size})...")
-                                            }) { from.fetchChapterMarkdown(origin.id, file, origin.title, rootDownloadsDir) }
+                                            }, novelRetryPauses(from.source)) {
+                                                from.fetchChapterMarkdown(origin.id, file, origin.title, rootDownloadsDir)
+                                            }
                                             if (md.isNotBlank()) {
                                                 val cachedFile = File(from.cacheDir(rootDownloadsDir, origin.id, origin.title), from.cacheName(origin.id, file))
                                                 if (cachedFile.length() == 0L) cachedFile.writeSafely(md)

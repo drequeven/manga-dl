@@ -10,6 +10,21 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 
 class ChapterFillTest {
+    @Test fun freeWebNovelSpacesRequestsEvenAfterFailure() = runBlocking {
+        val limits = WorkLimits()
+        val site = NovelSite.FREEWEBNOVEL
+        assertEquals(5, novelRetryPauses(site.name).first())
+        assertEquals(30, novelRetryPauses(NovelSite.HENNOVEL.name).first())
+        var ended = 0L
+        try {
+            limits.fetch(site.host) {
+                ended = System.nanoTime()
+                throw NovelRateLimitException("429")
+            }
+        } catch (_: NovelRateLimitException) {}
+        limits.fetch(site.host) { check(System.nanoTime() - ended >= 290_000_000L) }
+    }
+
     @get:Rule val folder = TemporaryFolder()
     private val ctx = CliMangaLoaderContext()
 

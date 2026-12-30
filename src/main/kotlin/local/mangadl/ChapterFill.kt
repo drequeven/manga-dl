@@ -24,9 +24,12 @@ internal fun chapterOrigin(
     return ChapterOrigin(other, from.getString("id"), from.optString("title"))
 }
 
+internal fun novelRetryPauses(source: String) =
+    if (source == NovelSite.FREEWEBNOVEL.name) listOf(5, 15, 60, 120, 240) else listOf(30, 60, 120, 240)
+
 /** A 429 is not a failure of the book. Give the source growing pauses before giving up. */
 internal suspend fun <T> waitingForSource(
-    onWait: (Int) -> Unit, pauses: List<Int> = listOf(30, 60, 120, 240), block: suspend () -> T): T {
+    onWait: (Int) -> Unit, pauses: List<Int>, block: suspend () -> T): T {
     for (seconds in pauses) {
         try {
             return block()
