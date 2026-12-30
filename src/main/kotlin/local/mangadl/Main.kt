@@ -42,7 +42,27 @@ fun parseChapterSelection(input: String, total: Int): List<Int> {
     return indices.toList()
 }
 
+private fun lockBotState() {
+    val file = File("telegram-data").apply { mkdirs() }.resolve("bot.lock")
+    val channel = java.io.RandomAccessFile(file, "rw").channel
+    val lock = checkNotNull(channel.tryLock()) { "Outro processo já está usando os registros do bot." }
+    Runtime.getRuntime().addShutdownHook(Thread { lock.release(); channel.close() })
+}
+
 fun main(args: Array<String>) {
+    if (args.contains("--indexar-telegram")) {
+        val confirm = args.contains("--confirmar")
+        if (confirm) lockBotState()
+        val context = CliMangaLoaderContext()
+        val bot = TelegramBot(context, DownloadManager(context), if (confirm) telegramToken() else "offline")
+        val count = bot.indexSaved(confirm)
+        println(if (confirm) "Novos identificadores salvos: $count" else "Simulação local · identificadores faltando: $count")
+        return
+    }
+    if (args.contains("--receber-pc")) {
+        runPcReceiver(args.contains("--uma-vez"))
+        return
+    }
     if (args.contains("--cli")) {
         runCli()
         return
@@ -54,6 +74,7 @@ fun main(args: Array<String>) {
     val telegramToken = System.getenv("TELEGRAM_BOT_TOKEN")?.trim().orEmpty()
     check(!args.contains("--telegram") || telegramToken.isNotEmpty()) { "TELEGRAM_BOT_TOKEN não definido." }
     if (telegramToken.isNotEmpty()) {
+        lockBotState()
         val bot = TelegramBot(context, downloadManager, telegramToken)
         bot.start()
         Runtime.getRuntime().addShutdownHook(Thread { bot.stop() })

@@ -25,6 +25,7 @@ import java.awt.Graphics2D
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.net.IDN
 import java.util.Base64
@@ -88,7 +89,7 @@ class InMemoryCookieJar : CookieJar {
 class CliMangaLoaderContext : MangaLoaderContext() {
     override val cookieJar: CookieJar = InMemoryCookieJar()
     private val parserCache = ConcurrentHashMap<String, MangaParser>()
-    internal val downloadLimits = WorkLimits()
+    internal val downloadLimits = WorkLimits(adaptiveFile = File("telegram-data/parallel.json"))
 
     private val sourceInterceptor = Interceptor { chain ->
         val request = chain.request()
@@ -225,14 +226,17 @@ class CliMangaLoaderContext : MangaLoaderContext() {
 
     suspend fun fetchDetailsWithFallback(manga: Manga): Manga {
         val parser = parserFor(manga.source)
+        val source = manga.source.name
         return try {
-            parser.getDetails(manga)
+            downloadLimits.fetch(source) { parser.getDetails(manga) }
         } catch (primaryErr: Exception) {
+            if (primaryErr is kotlinx.coroutines.CancellationException) throw primaryErr
             AppLogger.warn("DETAILS", "getDetails falhou para '${manga.title}' [${manga.source.name}] (${manga.url}): ${primaryErr.message}. Tentando buscar URL atualizada pelo título...")
             val candidates = try {
                 val order = parser.availableSortOrders.firstOrNull() ?: SortOrder.POPULARITY
-                parser.getList(0, order, MangaListFilter(query = manga.title))
-            } catch (_: Exception) {
+                downloadLimits.fetch(source) { parser.getList(0, order, MangaListFilter(query = manga.title)) }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 emptyList()
             }
             val normTarget = manga.title.lowercase().replace(Regex("[^a-z0-9]"), "")
@@ -242,7 +246,7 @@ class CliMangaLoaderContext : MangaLoaderContext() {
 
             if (match != null && match.url != manga.url) {
                 AppLogger.info("DETAILS", "URL atualizada encontrada para '${manga.title}': ${match.url}")
-                parser.getDetails(match)
+                downloadLimits.fetch(source) { parser.getDetails(match) }
             } else {
                 throw primaryErr
             }

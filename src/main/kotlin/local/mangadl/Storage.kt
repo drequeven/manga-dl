@@ -40,8 +40,8 @@ fun Manga.record() = JSONObject()
     .put("contentRating", contentRating?.name.orEmpty())
     .put("tags", org.json.JSONArray(tags.map { it.title }))
 
-fun novelRecord(id: String, title: String) = JSONObject()
-    .put("source", "WNTL").put("id", id).put("title", title)
+fun novelRecord(id: String, title: String, source: String = "WNTL") = JSONObject()
+    .put("source", source).put("id", id).put("title", title)
 
 fun bookDirectory(root: File, item: JSONObject): File {
     val title = sanitizeFileName(item.optString("title", "manga"))

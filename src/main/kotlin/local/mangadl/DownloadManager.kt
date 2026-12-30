@@ -85,11 +85,15 @@ class DownloadManager(
     private data class NovelTask(val novel: JSONObject, val chapters: List<JSONObject>, val progress: JSONObject) {
         fun snapshot() = synchronized(progress) { JSONObject(progress.toString()) }
     }
+    internal val novelClients = buildList<NovelClient> {
+        add(WntlClient(context))
+        add(WebnovelClient(context))
+        NovelSite.entries.forEach { add(CatalogNovelClient(context, it)) }
+    }.associateBy { it.source }
     private val novelJobs = ConcurrentHashMap<String, NovelTask>()
     private val writers = ConcurrentHashMap<File, kotlinx.coroutines.sync.Mutex>()
     private val limits = context.downloadLimits
     private fun deliveryRoot(chat: Long, thread: Int) = File(rootDownloadsDir, ".telegram/$chat/$thread")
-    private val jobSemaphore = Semaphore(limits.config.jobs)
     private val stateLock = Any()
     private val jobsStateFile = File(rootDownloadsDir, "downloads-jobs.json")
 
@@ -175,7 +179,9 @@ class DownloadManager(
                 .put("coverUrl", meta?.optString("coverUrl", "") ?: "")
                 .put("localThumbUrl", localThumbUrl)
                 .put("source", meta?.optString("source", "") ?: if (isNovel) "WNTL" else "LOCAL")
-                .put("authors", meta?.optString("authors", "") ?: meta?.optString("author", "") ?: "")
+                .put("authors", meta?.optString("authors").orEmpty().ifBlank { meta?.optString("author").orEmpty() })
+                .put("lang", meta?.optString("lang").orEmpty())
+                .put("description", meta?.optString("description").orEmpty())
                 .put("chaptersCount", if (isNovel) epubFiles.size else cbzFiles.size)
                 .put("format", if (isNovel) "EPUB" else "CBZ")
                 .put("sizeBytes", dirBytes)
@@ -231,15 +237,16 @@ class DownloadManager(
     }
 
     @Synchronized
-    fun retryNovel(id: String, client: WntlClient): JSONObject? {
+    fun retryNovel(id: String): JSONObject? {
         val task = novelJobs[id] ?: return null
         val old = task.snapshot()
         if (!old.optBoolean("canRetry")) return old
+        val client = novelClients[task.novel.optString("source", "WNTL")] ?: error("Fonte da novel indisponível")
         return enqueueNovelEpub(client, task.novel, task.chapters, id, old.optLong("createdAt", System.currentTimeMillis()))
     }
 
     fun enqueueNovelEpub(
-        wntl: WntlClient,
+        client: NovelClient,
         novelJson: JSONObject,
         chapters: List<JSONObject>,
         jobId: String = UUID.randomUUID().toString().take(8),
@@ -252,15 +259,24 @@ class DownloadManager(
         val coverUrl = novelJson.optString("coverUrl", "")
         val safeTitle = sanitizeFileName(title).take(75)
         require(novelId.isNotBlank())
-        novelJson.put("source", "WNTL")
+        require(chapters.isNotEmpty())
+        // Chapters completed from another source keep their own client, book ID and cache folder.
+        val origins = chapters.map { chapterOrigin(it, client, novelId, title, novelClients) }
+        chapters.forEachIndexed { i, ch -> origins[i].client.cacheName(origins[i].id, ch.getString("file")) }
+        novelJson.put("source", client.source)
         val outDir = bookDirectory(rootDownloadsDir, novelJson).apply { mkdirs() }
         val cacheDir = File(outDir, ".novel_cache").apply { mkdirs() }
 
+        chapters.indices.groupBy { origins[it] }.forEach { (origin, rows) ->
+            val dir = if (origin.client === client) cacheDir else origin.client.cacheDir(rootDownloadsDir, origin.id, origin.title)
+            dir.mkdirs()
+            origin.client.rememberSelection(dir, origin.id, rows.map { chapters[it] })
+        }
         File(outDir, "metadata.json").writeSafely(novelJson.toString(2))
         val jobObj = JSONObject()
             .put("id", jobId)
             .put("title", title)
-            .put("source", "WNTL (Novel)")
+            .put("source", "${client.source} (Novel)")
             .put("compression", "EPUB")
             .put("contentRating", novelJson.optString("contentRating"))
             .put("isAdult", novelJson.optBoolean("isAdult")).put("tags", novelJson.opt("tags"))
@@ -285,10 +301,10 @@ class DownloadManager(
         saveState()
 
         scope.launch {
-            jobSemaphore.withPermit {
+            limits.jobs.withPermit(client.source) {
                 updateProgress("status", "downloading")
                 updateProgress("message", "Baixando capítulos da novel...")
-                val chSem = Semaphore(4)
+                val chSem = Semaphore(limits.config.chapters)
                 val downloaded = mutableMapOf<Int, EpubChapter>()
 
 
@@ -299,13 +315,17 @@ class DownloadManager(
                                 chSem.withPermit {
                                     val chTitle = chJson.optString("title", "Chapter ${idx + 1}")
                                     val file = chJson.optString("file", "")
+                                    val origin = origins[idx]
+                                    val from = origin.client
                                     var ok = false
                                     repeat(3) { attempt ->
                                         if (ok) return@repeat
                                         try {
-                                            val (_, md) = wntl.fetchChapterMarkdown(novelId, file, title, rootDownloadsDir)
+                                            val (_, md) = waitingForSource({ seconds ->
+                                                updateProgress("message", "${from.source} pediu uma pausa. Continuo em ${seconds}s (${downloaded.size}/${chapters.size})...")
+                                            }) { from.fetchChapterMarkdown(origin.id, file, origin.title, rootDownloadsDir) }
                                             if (md.isNotBlank()) {
-                                                val cachedFile = File(cacheDir, sanitizeFileName(file))
+                                                val cachedFile = File(from.cacheDir(rootDownloadsDir, origin.id, origin.title), from.cacheName(origin.id, file))
                                                 if (cachedFile.length() == 0L) cachedFile.writeSafely(md)
                                                 synchronized(jobObj) {
                                                     downloaded[idx] = EpubChapter(chTitle, md)
@@ -315,9 +335,11 @@ class DownloadManager(
                                                 }
                                                 ok = true
                                             }
+                                        } catch (e: NovelAccessException) {
+                                            throw e
                                         } catch (e: Exception) {
                                             if (attempt == 2) {
-                                                AppLogger.error("WNTL_DL", "Falha ao baixar $chTitle ($file): ${e.message}", e)
+                                                AppLogger.error("${from.source}_DL", "Falha ao baixar $chTitle ($file): ${e.message}", e)
                                             } else {
                                                 delay(700L * (attempt + 1))
                                             }
@@ -346,7 +368,7 @@ class DownloadManager(
                         "${safeTitle}_Caps_${firstNum}-${lastNum}.epub"
                     }
                     val epubFile = File(outDir, epubName)
-                    val coverBytes = wntl.fetchCoverBytes(coverUrl)
+                    val coverBytes = client.fetchCoverBytes(coverUrl)
 
                     EpubBuilder.build(
                         outputFile = epubFile,
@@ -355,14 +377,16 @@ class DownloadManager(
                         description = desc,
                         chapters = ordered,
                         coverBytes = coverBytes,
+                        language = novelJson.optString("lang", "en"),
                     )
 
                     updateProgress("finalBytes", epubFile.length())
                     updateProgress("failedChaptersCount", 0)
                     updateProgress("status", "completed")
-                    updateProgress("message", "EPUB pronto: $epubName (${ordered.size} capítulos)")
+                    val count = if (ordered.size == 1) "1 capítulo" else "${ordered.size} capítulos"
+                    updateProgress("message", "EPUB pronto: $epubName ($count)")
                 } catch (e: Exception) {
-                    AppLogger.error("WNTL_DL", "Erro ao gerar EPUB de $title: ${e.message}", e)
+                    AppLogger.error("${client.source}_DL", "Erro ao gerar EPUB de $title: ${e.message}", e)
                     updateProgress("status", "error")
                     updateProgress("message", "Erro ao gerar EPUB: ${e.message}")
                 } finally {
@@ -395,7 +419,7 @@ class DownloadManager(
         saveState()
 
         scope.launch {
-            jobSemaphore.withPermit {
+            limits.jobs.withPermit(manga.source.name) {
                 runJob(job, job.chapters)
             }
         }
@@ -423,7 +447,7 @@ class DownloadManager(
         saveState()
 
         scope.launch {
-            jobSemaphore.withPermit {
+            limits.jobs.withPermit(baseManga.source.name) {
                 try {
                     val details = context.fetchDetailsWithFallback(baseManga)
                     check(mode == "all" || (!isAdult(details.record()) &&
@@ -467,7 +491,7 @@ class DownloadManager(
             job.message = "Tentando carregar capítulos novamente..."
             saveState()
             scope.launch {
-                jobSemaphore.withPermit {
+                limits.jobs.withPermit(job.manga.source.name) {
                     try {
                         val details = context.fetchDetailsWithFallback(job.manga)
                         check(mode == "all" || (!isAdult(details.record()) &&
@@ -519,7 +543,7 @@ class DownloadManager(
         job.message = "Retomando ${toRetry.size} capítulo(s) faltante(s)..."
         saveState()
         scope.launch {
-            jobSemaphore.withPermit {
+            limits.jobs.withPermit(job.manga.source.name) {
                 runJob(job, toRetry, isManualRetry = true)
             }
         }
@@ -546,10 +570,16 @@ class DownloadManager(
     internal fun pendingDeliveries() = jobs.values.filter { it.target != null && it.resumeDelivery }
         .sortedBy { it.createdAt }
 
-    internal suspend fun runDelivery(job: DownloadJob, deliver: DeliverChapter) {
+    internal suspend fun runDelivery(job: DownloadJob, deliver: suspend (IndexedChapter, File) -> Boolean) =
+        runBatchedDelivery(job, 1) { ready ->
+            if (deliver(ready.first().item, ready.first().file)) 1 else 0
+        }
+
+    internal suspend fun runBatchedDelivery(job: DownloadJob, width: Int, send: suspend (List<ReadyChapter>) -> Int) {
+        val deliver = DeliveryBatch(width.coerceIn(1, limits.config.ahead), send)
         job.resumeDelivery = false
         job.status = "queued"
-        jobSemaphore.withPermit { runJob(job, job.chapters, deliver = deliver) }
+        limits.jobs.withPermit(job.manga.source.name) { runJob(job, job.chapters, deliver = deliver) }
     }
 
     internal fun transferStatus() = limits.status()
@@ -558,7 +588,7 @@ class DownloadManager(
         job: DownloadJob,
         targetChapters: List<IndexedChapter>,
         isManualRetry: Boolean = false,
-        deliver: DeliverChapter? = null,
+        deliver: DeliveryBatch? = null,
     ) {
         val lock = writers.computeIfAbsent(job.outputDir.absoluteFile) { kotlinx.coroutines.sync.Mutex() }
         lock.lock()
@@ -577,7 +607,7 @@ class DownloadManager(
         }
     }
 
-    private suspend fun runExclusive(job: DownloadJob, targetChapters: List<IndexedChapter>, isManualRetry: Boolean, deliver: DeliverChapter?) {
+    private suspend fun runExclusive(job: DownloadJob, targetChapters: List<IndexedChapter>, isManualRetry: Boolean, deliver: DeliveryBatch?) {
         job.status = "downloading"
         job.message = if (isManualRetry) "Retomando apenas o que faltou..." else "Iniciando download..."
         saveState()
@@ -638,7 +668,7 @@ class DownloadManager(
                 progress.total = pages.size
                 progress.done.set(pages.size - missing.size)
                 job.message = "Baixando ${active.size} capítulo(s)"
-                limitedEach(missing, limits.config.pages) { pageIdx ->
+                limitedEach(missing, limits.config.pageWorkers) { pageIdx ->
                     val page = downloadPageWithRetry(parser, pages[pageIdx], job.manga.publicUrl,
                         job.compression, dir, pageIdx + 1)
                     if (page != null) {
@@ -675,11 +705,29 @@ class DownloadManager(
             val chapters = targetChapters.sortedBy { it.orderIndex }
                 .distinctBy { it.orderIndex }.filterNot { it.orderIndex in job.delivered }
             val window = if (deliver == null) limits.config.chapters else limits.config.ahead
+            val ready = ArrayList<ReadyChapter>()
+            suspend fun flush(all: Boolean) {
+                val batch = checkNotNull(deliver)
+                while (ready.isNotEmpty() && (all || ready.size >= batch.width)) {
+                    job.message = "Enviando ${ready.first().file.name}"
+                    val count = batch.send(ready.toList())
+                    check(count in 1..ready.size) { "Entrega pendente. CBZ preservado para conferência." }
+                    val confirmed = ready.take(count)
+                    job.delivered.addAll(confirmed.map { it.item.orderIndex })
+                    job.completedChapters = job.delivered.size
+                    saveState(strict = true)
+                    for ((item, file) in confirmed) {
+                        if (!file.delete()) AppLogger.warn("DOWNLOAD", "CBZ confirmado ainda no disco")
+                        release(item.orderIndex)
+                    }
+                    ready.subList(0, count).clear()
+                }
+            }
             orderedWindow(chapters, window, { count ->
                 val inCache = cacheRoot.walkTopDown().filter { it.isFile }.sumOf { it.length() }
                 val packing = job.outputDir.listFiles().orEmpty()
                     .filter { it.name.endsWith(".cbz.tmp") }.sumOf { it.length() }
-                limits.canPrefetch(job.outputDir.usableSpace, inCache + packing, count)
+                limits.canPrefetch(job.outputDir.usableSpace, inCache + packing, count + ready.size)
             }, { item ->
                 var file = slots.withPermit { prepare(item) }
                 if (file == null && job.outputDir.usableSpace > limits.config.reserve) {
@@ -695,25 +743,19 @@ class DownloadManager(
             }, { item, file ->
                 if (file == null) {
                     failed.add(item)
-                    if (deliver != null) error("Capítulo ${item.orderIndex + 1} pendente. ${job.message}")
-                } else if (deliver != null) {
-                    job.message = "Enviando ${file.name}"
-                    if (deliver(item, file)) {
-                        job.delivered.add(item.orderIndex)
-                        saveState(strict = true)
-                        if (!file.delete()) AppLogger.warn("DOWNLOAD", "CBZ confirmado ainda no disco")
-                    } else {
-                        failed.add(item)
-                        // Stop this topic on delivery failure instead of filling the disk.
-                        error("Entrega pendente. CBZ preservado para conferência.")
+                    if (deliver != null) {
+                        flush(true)
+                        error("Capítulo ${item.orderIndex + 1} pendente. ${job.message}")
                     }
-                    release(item.orderIndex)
+                } else if (deliver != null) {
+                    ready.add(ReadyChapter(item, file))
+                    // Flush the tail, oversized single files or a full prefetch buffer immediately.
+                    flush(item === chapters.last() || file.length() >= 19 * MIB ||
+                        !limits.canPrefetch(job.outputDir.usableSpace, 0, 0))
                 }
                 if (deliver == null) {
                     updateCompletedCount(job)
                     saveState()
-                } else {
-                    job.completedChapters = job.delivered.size
                 }
             })
         } finally {

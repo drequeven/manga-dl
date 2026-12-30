@@ -11,7 +11,7 @@
 | Ler e guardar arquivos no PC | Abra o catálogo local. Cada capítulo de mangá vira um `.cbz`, um ZIP de imagens em ordem. |
 | Recuperar favoritos e histórico | Importe o ZIP do Futon em **Meu Backup** ou envie o arquivo no privado do bot. |
 | Organizar o Telegram por obra | No grupo com tópicos, faça uma busca e peça um capítulo com `/baixar 1 1`. |
-| Ler novels ou montar um e-book | Abra **Novels (WNTL)** no catálogo e selecione os capítulos para o `.epub`. |
+| Ler novels ou montar um e-book | Abra **Novels**, escolha o idioma e a fonte e selecione os capítulos para o `.epub`. |
 | Rodar sem deixar o PC ligado | Gere o pacote Linux e siga o [guia de instalação e migração](deploy/vm/LEIA-ME.md). |
 
 Use fontes e obras que você tem autorização para acessar, baixar e compartilhar. Um grupo privado continua visível para seus membros.
@@ -52,7 +52,14 @@ O catálogo tenta abrir [127.0.0.1:8080](http://127.0.0.1:8080). Se a porta esti
 - **Catálogo (Fontes)** filtra por idioma e fonte. **Agrupar versões** cruza títulos e nomes alternativos, ignorando acentos e pontuação. Confira a edição no cartão antes de selecionar em lote. **Buscar também por** pesquisa outra grafia conhecida.
 - **Filtro de conteúdo** começa em **Bloquear +18**. A filtragem depende dos dados da fonte e pode falhar. **Só classificação livre** exige `SAFE` explícito e pode ocultar todos os resultados. Trocar o filtro limpa as seleções da página e mantém a fila em andamento.
 - **Leitor de mangás** prioriza o CBZ disponível localmente. Escolha rolagem vertical ou página única. Use ← e → ou A e D para virar a página e Esc para sair.
-- **Novels (WNTL)** permite pesquisar por título, autor ou gênero, ler com tema claro, escuro ou sépia e gerar um EPUB com os capítulos escolhidos. A nova tentativa reaproveita o texto já salvo.
+- **Novels** permite ler com tema claro, escuro ou sépia e gerar um EPUB com os capítulos escolhidos. A nova tentativa reaproveita o texto já salvo da mesma fonte.
+  - **Português** inclui [NoveraNovels](https://noveranovels.com.br/explorar/), [MatchaNovels](https://matchanovels.com/pt-br/explorar), [Novel Mania](https://novelmania.com.br/novels), [Ranobeki](https://ranobeki.com/pt/) e [Webnovel](https://www.webnovel.com/pt/).
+  - **Inglês** inclui [FreeWebNovel](https://freewebnovel.com/), [Hennovel Translations](https://hennoveltranslations.com/novels/sgb/), [NovelFull](https://novelfull.com/), [Ranobeki](https://ranobeki.com/en/), [Webnovel](https://www.webnovel.com/) e [WNTL](https://wntl.net/).
+  - Escolha uma fonte, digite o título e clique em **Buscar**. O campo vazio mostra o catálogo ou os destaques. **Carregar mais** amplia os resultados. A Webnovel aceita também o link da obra ou seu ID. A WNTL filtra por título, autor ou gênero enquanto você digita.
+  - Se a busca não encontrar a obra ou a fonte pedir verificação, use **Buscar em outra fonte** para repetir a busca pelo título. O nome pode mudar com a tradução. O aplicativo usa as páginas públicas, sem importar a sessão do navegador. A disponibilidade varia conforme a obra e a fonte.
+  - Em índices divididos em páginas, escolha o número e clique em **Adicionar página**. As páginas entram em ordem e as marcações são mantidas. **Todos**, **Últimos 10** e o intervalo numérico só selecionam capítulos já listados. Ao avançar no leitor, a próxima página é carregada quando necessário.
+  - **Completar com outras fontes** procura em outras fontes do mesmo idioma os números que faltam na lista e os capítulos que vêm depois do último. Antes de misturar, compara amostras do texto para confirmar que a numeração corresponde. Os capítulos acrescentados mostram a fonte de origem e entram em ordem no mesmo EPUB. A tradução e os nomes podem variar entre fontes. Se um site limitar as consultas, o download espera e continua.
+  - A biblioteca separa as edições da Ranobeki por idioma. Se o site devolver a versão russa, o leitor avisa. Se o índice ficar indisponível, **Baixados** permite reabrir os capítulos salvos pelo gerador de EPUB. As fontes de novels ficam no catálogo web local.
 - **Downloads** mostra progresso e permite retomar falhas. **Baixados** reúne as edições salvas em `downloads/`. Copie CBZ e EPUB para um leitor compatível no celular. **Logs** ajuda a identificar a fonte ou etapa que falhou.
 
 | Perfil de imagem | Tratamento quando há conversão |
@@ -92,7 +99,7 @@ Aguarde a busca terminar antes de usar `/baixar`. O primeiro pedido cria o tópi
 
 ### Comandos
 
-**Três listas usam números diferentes.** `/baixar` usa a última busca do chat, `/backup` usa a ordem do backup e `/atualizar`, `/enviar` e `/apagar` usam os tópicos de `/obras` no chat de destino.
+Para escolher uma obra, responda à lista de `/buscar` com `/baixar N`. No tópico da obra, `/baixar` em mensagem nova cria um combo no PC. `/backup` usa a ordem do backup. `/atualizar`, `/enviar` e `/apagar` usam os números de `/obras`.
 
 | Comando ou exemplo | Resultado |
 |---|---|
@@ -104,7 +111,7 @@ Aguarde a busca terminar antes de usar `/baixar`. O primeiro pedido cria o tópi
 | `/lang pt`, `/lang en`, `/lang all` | Define idioma de busca. O padrão é `pt`. |
 | `/modo`, `/modo bloquear`, `/modo livre`, `/modo tudo` | Consulta o filtro, volta ao padrão, exige `SAFE` ou desativa o filtro. |
 | `/buscar título`, `/buscar título [MANGADEX]` | Pesquisa em várias fontes ou força uma fonte. Exibe até 12 grupos de resultados. |
-| `/baixar 2 3`, `/baixar 2 3 fonte=MANGADEX` | Pede até três capítulos pendentes do resultado 2. A fonte indicada precisa constar nas versões encontradas. |
+| `/baixar 2 3`, `/baixar 2 3 fonte=MANGADEX` | Em resposta à busca, pede até três capítulos pendentes do resultado 2. A fonte indicada precisa constar nas versões encontradas. |
 | `/obras` | Lista obras com tópico, fonte e quantidade de envios registrados. |
 | `/atualizar 2 todos` | Pede todos os capítulos pendentes da obra 2 no chat atual. |
 | `/enviar 2 5-5` | Força novo envio da posição 5, mesmo se já foi entregue. Pode duplicar arquivos. |
@@ -113,7 +120,36 @@ Aguarde a busca terminar antes de usar `/baixar`. O primeiro pedido cria o tópi
 | `/backup 4 3`, `/backup 4 5-10`, `/backup 4 todos` | Pede até três pendentes, as posições 5 a 10 ou toda a parte pendente da obra 4. |
 | `/backup limpar` | Remove a importação usada pelo bot. Mantém os tópicos, o arquivo já enviado ao Telegram e o cache web. |
 
-Sem quantidade, o padrão é um capítulo. Uma faixa usa **posições a partir de 1** na lista completa da fonte. Se a obra começar pelo capítulo 0, ele ocupa a posição 1.
+Nos comandos que consultam a fonte, o padrão é um capítulo. Uma faixa usa **posições a partir de 1** na lista da fonte. Se a obra começar pelo capítulo 0, ele ocupa a posição 1.
+
+### Combos no PC
+
+Dentro do tópico da obra, mande o comando como mensagem nova. O bot usa os envios registrados naquele tópico e mantém os originais. Responder à lista de `/buscar` continua escolhendo um resultado da pesquisa.
+
+| No tópico | O que chega ao PC |
+|---|---|
+| `/baixar` | Um CBZ com todos os capítulos salvos e registrados. |
+| `/baixar 20` | Até 20 capítulos ainda sem confirmação no PC. |
+| `/baixar 30-50` | Do capítulo 30 ao 50, inclusive, entre os disponíveis. |
+| `/baixar ultimos 10` | Os dez finais, em ordem de leitura. |
+| `/baixar cancelar` | Retira o pedido que aguarda o PC. Se a montagem começou, ela pode terminar. |
+
+A seleção usa o número no título do capítulo, depois o número registrado e por último a posição. Inclui o capítulo 0. O progresso é por tópico e conta os capítulos dos combos concluídos, inclusive faixas. O bot não acompanha a página lida no celular. Em caso de falha, repita o pedido. O PC reutiliza capítulos verificados em `downloads/.combos/` e só publica o CBZ completo na pasta da obra dentro de `downloads/`. Copie esse CBZ para o celular. Reserve espaço para o cache e o combo. `MANGA_DL_PC_DIR` muda o destino.
+
+**Pacotes por obra.** Por padrão o bot reúne até 3 capítulos consecutivos do mesmo volume em um CBZ de até 19 MiB. Ele preserva os números e a ordem das páginas. Uma faixa como `/baixar 8-9` inclui só esses capítulos, mesmo que o arquivo também contenha o 7. O PC baixa até 4 arquivos em paralelo, busca cada pacote uma vez e confere os arquivos antes de publicar. Capítulos maiores continuam divididos em partes. Atualize o receptor antes da VM. Pedidos com pacotes usam a extensão `.pack` e ficam na fila se o receptor for antigo.
+
+**Arquivos antigos.** Abra o privado do bot e mande `/start` uma vez. No primeiro pedido de um arquivo sem `file_id`, o bot [encaminha uma cópia silenciosa](https://core.telegram.org/bots/api#forwardmessage) ao privado do dono, registra o identificador e tenta excluir a cópia. Se falhar a limpeza, confira o privado. Arquivos apagados, protegidos contra encaminhamento ou com partes antigas acima do [limite de 20 MB](https://core.telegram.org/bots/api#getfile) podem exigir recuperação manual. O histórico depende de `telegram-data/state.json`. Arquivos avulsos enviados por outras pessoas não entram na lista.
+
+**Recuperação em lote.** Na pasta de trabalho que contém `telegram-data/state.json`, use o lançador `build/install/manga-dl/bin/manga-dl.bat --indexar-telegram` no Windows ou `bin/manga-dl --indexar-telegram` na VM. A simulação conta os documentos sem identificador local no grupo atual, respeitando o filtro. Na VM, aguarde a sincronização do índice do PC e defina `MANGA_DL_PC_QUEUE` também no terminal do comando. Para recuperar, pare o bot e acrescente `--confirmar` ao comando com `TELEGRAM_BOT_TOKEN` ou `TELEGRAM_BOT_TOKEN_FILE` configurado. O comando confirmado reaproveita os identificadores da pasta sincronizada. Só os documentos que faltarem nos dois lados passam pelo privado. Os identificadores ficam salvos a cada confirmação, sem avançar o progresso de leitura. Se interromper, confira o privado e repita para recuperar apenas os documentos restantes.
+
+**Bot no próprio Windows.** Sem `MANGA_DL_PC_QUEUE`, o bot monta os combos diretamente no computador. No Linux, defina explicitamente `MANGA_DL_PC_DIR` para gravar na própria máquina ou em um disco montado.
+
+**Bot no MUSE e receptor no Windows.** Só a VM recebe comandos. O receptor lê pedidos e baixa os documentos do Telegram diretamente para o PC. Ao iniciar, o receptor também disponibiliza na pasta o índice de arquivos recuperados neste PC. Pedidos, confirmações e índice são criptografados. A VM aproveita as referências do mesmo dono, tópico, mensagem e tamanho quando o índice já está sincronizado. Use uma pasta privada, vazia e exclusiva com sincronização nos dois sentidos.
+
+1. Atualize o bot na VM preservando o estado. Dê ao serviço acesso de leitura e escrita à pasta sincronizada. Defina `MANGA_DL_PC_QUEUE` no ambiente do serviço com o caminho local da VM, por exemplo `MANGA_DL_PC_QUEUE=/mnt/drive/MangaDL-Fila` em `/etc/manga-dl.env`. A pasta precisa estar montada e acessível para o usuário do serviço. Reinicie o serviço atualizado.
+2. No Windows, defina `MANGA_DL_PC_QUEUE` para a mesma pasta no PC. O lançador usa `G:\Meu Drive\MangaDL-Fila` por padrão se o Drive estiver nessa unidade. Use o mesmo token por `TELEGRAM_BOT_TOKEN` ou `TELEGRAM_BOT_TOKEN_FILE`, caminho de um arquivo privado fora do projeto. Não coloque o token na pasta sincronizada.
+3. Rode `iniciar-receptor.bat` no Windows. O modo `--receber-pc` dispensa catálogo e nunca usa `getUpdates`. Para fazer uma única verificação, use `iniciar-receptor.bat --uma-vez`. Deixe o receptor aberto para processar novos pedidos. Se o PC estiver desligado, o pedido aguarda a próxima execução.
+4. Peça `/baixar 1` no tópico. Confira o CBZ na pasta da obra e a confirmação no Telegram. `/status` informa quantos combos aguardam o PC. Em caso de espera prolongada, verifique a sincronização, o token e o receptor. Retire o pedido com `/baixar cancelar` antes de mudar a pasta.
 
 ### Backup na prática
 
@@ -166,23 +202,34 @@ O Kotlin cuida das fontes, cookies, fila, conversões, EPUB e Telegram. O auxili
 
 | Recurso | Padrão | Variável de ambiente |
 |---|---:|---|
-| Obras simultâneas | 2 | `MANGA_DL_JOB_PARALLEL` |
+| Obras simultâneas | 4 | `MANGA_DL_JOB_PARALLEL` |
+| Obras simultâneas por fonte | 2 | `MANGA_DL_JOBS_PER_SOURCE` |
 | Capítulos por obra | 2 | `MANGA_DL_CHAPTER_PARALLEL` |
-| Transferências de páginas no total | 4 | `MANGA_DL_PAGE_PARALLEL` |
+| Transferências de páginas no total | 8 | `MANGA_DL_PAGE_PARALLEL` |
 | Transferências por servidor e por fonte | 2 | `MANGA_DL_HOST_PARALLEL` |
 | Conversões de imagem | 1 | `MANGA_DL_CONVERT_PARALLEL` |
 | Buscas simultâneas entre fontes do bot | 10 | `MANGA_DL_SEARCH_PARALLEL` |
-| Capítulos na janela por obra, incluindo o atual | 3 | `MANGA_DL_AHEAD_CHAPTERS` |
+| Capítulos na janela por obra, incluindo o atual | 5 | `MANGA_DL_AHEAD_CHAPTERS` |
 | Referência para frear a preparação antecipada | 256 MiB | `MANGA_DL_AHEAD_MIB` |
 | Espaço livre reservado | 384 MiB | `MANGA_DL_MIN_FREE_MIB` |
-| Envios simultâneos | 1 | `MANGA_DL_TG_UPLOAD_PARALLEL` |
-| Operações por minuto no grupo inteiro | 18 | `MANGA_DL_TG_PER_MINUTE` |
+| Capítulos por CBZ do Telegram | 3 | `MANGA_DL_TG_BUNDLE_CHAPTERS` |
+| Downloads simultâneos do Telegram no PC | 4 | `MANGA_DL_PC_DOWNLOAD_PARALLEL` |
+| Envios simultâneos entre obras | 2 | `MANGA_DL_TG_UPLOAD_PARALLEL` |
+| Operações por minuto no grupo inteiro | 19 | `MANGA_DL_TG_PER_MINUTE` |
 
 - **Memória.** Os lançadores reservam de 32 a 384 MiB para o heap do Java. A RAM total inclui também buffers, bibliotecas e o auxiliar. Em uma VM pequena, comece com uma obra, um capítulo por obra e duas páginas no total. `MANGA_DL_GO=0` desliga o auxiliar. `MANGA_DL_GO_CBZ=1` ou `0` escolhe Go ou Kotlin para montar os CBZ.
-- **Rede.** Todos os tópicos do grupo compartilham o intervalo mínimo de 3,4 segundos. As respostas, edições e criações de tópico também contam. O bot aguarda `retry_after` em respostas 429 do Telegram e reduz temporariamente o paralelismo de uma fonte que pedir uma pausa. Consulte os [limites oficiais](https://core.telegram.org/bots/faq#my-bot-is-hitting-limits-how-do-i-avoid-this).
-- **Entrega.** Acima de 49 MiB, o bot divide o CBZ em partes de 45 MiB. Junte as partes em ordem numérica. A fila registra cada confirmação e remove o CBZ temporário depois de concluir a entrega. Uma falha pausa a sequência da obra. Se o resultado for incerto, confira o tópico antes de forçar um reenvio.
+- **Rede.** Todos os tópicos do grupo compartilham o intervalo mínimo de 3,158 segundos. As respostas, edições e criações de tópico também contam. O bot aguarda `retry_after` em respostas 429 do Telegram. Se uma fonte devolver 429, o downloader reduz pela metade o limite de concorrência daquela fonte e do servidor, salva o aprendizado em `telegram-data/parallel.json` e começa pelo limite aprendido na próxima execução. Para esquecer esses limites, pare o bot e remova esse arquivo. Consulte os [limites oficiais](https://core.telegram.org/bots/faq#my-bot-is-hitting-limits-how-do-i-avoid-this).
+- **Entrega.** Novos envios acima de 19 MiB usam partes de até 19 MiB. O receptor junta as partes em ordem. Entregas já iniciadas mantêm a divisão original. A fila registra cada confirmação e remove o CBZ temporário depois de concluir a entrega. Após uma queda durante o envio, o bot repete automaticamente a parte incerta ao retomar. O Telegram pode ter aceitado a tentativa anterior; nesse caso pode haver uma cópia duplicada.
+
+Uma fonte pode ocupar até duas vagas de obra. A terceira obra dessa fonte aguarda sem reservar uma vaga global. Fontes diferentes que usam o mesmo servidor compartilham o teto de duas transferências de páginas nele. O comando `/status` mostra as fontes das obras ativas e a quantidade de pedidos na fila. O comando `/baixar` dentro de um tópico usa o Telegram e continua com limite próprio.
+
+Para seis fontes independentes, é possível testar até seis obras e doze páginas com `MANGA_DL_JOB_PARALLEL=6` e `MANGA_DL_PAGE_PARALLEL=12`. Acompanhe memória e disco. Para voltar aos limites globais anteriores, use 2 e 4 respectivamente.
 
 ### Medições no PC
+
+No teste local de 29/12/2026, quatro servidores independentes entregaram 96 páginas de oito capítulos. Com espera simulada de 120 ms por página, o tempo médio de duas execuções caiu de 5,46 s para 3,65 s (33% menos tempo). A fila chegou a oito transferências, com no máximo duas por servidor. Quando as quatro fontes usaram um servidor comum, o pico ficou em duas. A comparação inclui a gravação dos CBZ. As páginas conferiram em ordem, tamanho e CRC. Os tempos de sites reais e de envio ao Telegram dependem da conexão.
+
+Com apenas duas fontes independentes, o pico já era de quatro transferências e permaneceu igual. Em duas rodadas com 96 páginas distribuídas entre quatro obras, o tempo médio passou de 4,97 s para 4,88 s. O ganho expressivo depende de ter mais fontes e servidores disponíveis ao mesmo tempo.
 
 Em 27/12/2026, o mesmo lote de **6 capítulos e 134 páginas** passou por um servidor local com espera simulada de 120 ms por página. Cada tempo é a média de duas execuções, com duas conexões por servidor. A memória é o maior pico observado de Java e Go na versão paralela.
 
@@ -200,13 +247,13 @@ As 134 páginas conferiram em tamanho e CRC, a verificação de integridade do Z
 
 ## Testes
 
-**37 testes passaram em 28/12/2026**, no Windows com JDK 26, Go e Node.js. As requisições de integração usam um servidor local e respostas simuladas do Telegram. A suíte não precisa do token real.
+**74 testes passaram em 29/12/2026**, no Windows com JDK 25, Go e Node.js. As requisições de integração usam um servidor local e respostas simuladas do Telegram. A suíte não precisa do token real.
 
 | Suíte | Passaram | O que foi verificado |
 |---|---:|---|
-| Kotlin / JUnit | 31 | Dono obrigatório, rejeição de comandos de terceiros, ZIP alheio ao Futon, tópicos, fila, limites, respostas 429, ordem, retomada de partes, envio incerto, pouco disco, falha de gravação, CBZ, cache de EPUB e retorno ao Kotlin |
+| Kotlin / JUnit | 65 | Dono obrigatório, rejeição de comandos de terceiros, ZIP alheio ao Futon, tópicos, fila por fonte, servidores compartilhados, respostas 429, ordem, retomada de partes, envio incerto, pouco disco, falha de gravação, CBZ, combos de tópicos, fila protegida, pacotes, seleção parcial, transferências simultâneas, migração e retomada no PC, cache de EPUB, busca, paginação, idiomas, capítulos públicos, capas de EPUB, rejeição de prévias e retorno ao Kotlin |
 | Go | 4 | Decisões sobre JPEG e WebP, conteúdo e ordem do CBZ, falha sem publicar arquivo parcial |
-| JavaScript / Node | 2 | Nomes alternativos, acentos, duplicatas, homônimos e escolha de fonte |
+| JavaScript / Node | 5 | Nomes alternativos, acentos, duplicatas, homônimos, fontes e idiomas na biblioteca e ordem de seleção entre páginas |
 
 Para repetir, use os comandos abaixo. No Windows, troque `./gradlew` por `.\gradlew.bat`. Com Go instalado, o Gradle já executa a suíte Go. O segundo comando permite conferir cada caso separadamente. Para os testes completos, use Go, Node.js e Bash.
 
@@ -235,13 +282,13 @@ A instalação limpa em Linux, a execução dos binários nas duas arquiteturas,
 ## Segurança e recuperação
 
 - **Segredos.** O instalador guarda o token em `/etc/manga-dl.env` com permissão `600`. Mantenha o catálogo local, que não tem login, fora da internet. Não publique backups, tokens, convites, IDs de chat, capturas da biblioteca nem logs sem revisão.
-- **Estado.** Guarde juntos `telegram-data/` e `downloads/`, incluindo arquivos ocultos e datas. O primeiro guarda dono, tópicos, fontes, entregas e pausas. O segundo contém a biblioteca, a fila e os temporários em `.telegram/`. O catálogo mantém também `futon-backup-cache.json`. O arquivo `logs/manga-dl.log` pode conter títulos e erros das fontes.
+- **Estado.** Guarde juntos `telegram-data/` e `downloads/`, incluindo arquivos ocultos e datas. O primeiro guarda dono, tópicos, fontes, entregas, pausas e limites de concorrência aprendidos. O segundo contém a biblioteca, a fila e os temporários em `.telegram/`. O catálogo mantém também `futon-backup-cache.json`. O arquivo `logs/manga-dl.log` pode conter títulos e erros das fontes.
 - **Pacote.** Compartilhe apenas o resultado de `vmPortable`. A tarefa `vmPackage` e a opção `-ComEstado` incluem dados pessoais e não levam a fila inteira. Para migrar, siga o [guia da VM](deploy/vm/LEIA-ME.md).
 - **Recuperação.** Depois de uma interrupção, o bot verifica os trabalhos ativos e as partes já confirmadas. Em uma falha definitiva, corrija a causa e use `/atualizar N todos`. Se a fonte recusar acesso, tente uma edição autorizada disponível. Em caso de conflito de consulta ao Telegram, confirme que só uma instância usa o token.
 
 ## English
 
-**manga-dl** is a local web catalog, reader and Telegram bot for Futon backups. Search by source or language, group alternate titles, read downloaded chapters, queue CBZ files or export selected WNTL novel chapters to EPUB. The interactive CLI downloads manga from one source at a time.
+**manga-dl** is a local web catalog, reader and Telegram bot for Futon backups. Search by source or language, group alternate titles, read downloaded chapters, queue CBZ files or export public chapters to EPUB from nine novel catalogs in English and Portuguese. The interactive CLI downloads manga from one source at a time.
 
 1. Install JDK 21+ and optionally Go 1.21+. Run `./gradlew installDist` on Linux/macOS or `.\gradlew.bat installDist` on Windows.
 2. Run `./build/install/manga-dl/bin/manga-dl` or `iniciar-catalogo.bat` for the local catalog. Leave `TELEGRAM_BOT_TOKEN` unset for web-only use. Use `--cli` for the interactive terminal.
@@ -251,4 +298,4 @@ A instalação limpa em Linux, a execução dos binários nas duas arquiteturas,
 
 ## Créditos e licença
 
-O projeto usa [kotatsu-parsers-redo](https://github.com/Kotatsu-Redo/kotatsu-parsers-redo), integra o formato de backup do [Futon](https://github.com/AppFuton/Futon) e oferece leitura de novels da [WNTL](https://wntl.net). O projeto mantém a licença [GPL-3.0](https://www.gnu.org/licenses/gpl-3.0.html).
+O projeto usa [kotatsu-parsers-redo](https://github.com/Kotatsu-Redo/kotatsu-parsers-redo), integra o formato de backup do [Futon](https://github.com/AppFuton/Futon) e oferece leitura de novels das [fontes listadas acima](#catálogo-e-leitor). O projeto mantém a licença [GPL-3.0](https://www.gnu.org/licenses/gpl-3.0.html).

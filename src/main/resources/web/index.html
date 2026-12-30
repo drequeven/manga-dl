@@ -545,7 +545,7 @@
     <nav>
       <button class="tab-btn active" data-tab="backup">Meu Backup</button>
       <button class="tab-btn" data-tab="catalog">Catálogo (Fontes)</button>
-      <button class="tab-btn" data-tab="novels">Novels (WNTL)</button>
+      <button class="tab-btn" data-tab="novels">Novels</button>
       <button class="tab-btn" data-tab="library">Baixados <span class="badge" id="libBadge">0</span></button>
       <button class="tab-btn" data-tab="downloads">Downloads <span class="badge" id="dlBadge">0</span></button>
       <button class="tab-btn" data-tab="logs">Logs <span class="badge" id="logErrBadge" style="display:none; background:rgba(239,68,68,0.75);">0</span></button>
@@ -615,15 +615,35 @@
       </div>
     </section>
 
-    <!-- NOVELS (WNTL) TAB -->
+    <!-- NOVELS -->
     <section id="tab-novels" class="panel">
-      <div class="toolbar">
-        <input type="text" id="wntlSearch" class="grow" placeholder="Buscar novel na WNTL (título, autor, gênero)..." />
-        <span id="wntlCount" style="color: var(--muted); font-size: 13px;">0 novels</span>
-        <button class="btn btn-secondary btn-sm" onclick="loadWntlNovels()">Atualizar</button>
+      <form class="toolbar" id="novelForm">
+        <select id="novelSource" aria-label="Fonte de novels">
+          <optgroup label="Português">
+            <option value="novera-pt">NoveraNovels · PT</option>
+            <option value="matcha-pt">MatchaNovels · PT</option>
+            <option value="novelmania-pt">Novel Mania · PT</option>
+            <option value="ranobeki-pt">Ranobeki · PT</option>
+            <option value="webnovel-pt">Webnovel · PT</option>
+          </optgroup>
+          <optgroup label="Inglês">
+            <option value="freewebnovel-en">FreeWebNovel · EN</option>
+            <option value="novelfull-en">NovelFull · EN</option>
+            <option value="ranobeki-en">Ranobeki · EN</option>
+            <option value="hennovel-en">Hennovel Translations · EN</option>
+            <option value="webnovel-en">Webnovel · EN</option>
+            <option value="wntl">WNTL · EN</option>
+          </optgroup>
+        </select>
+        <input type="text" id="novelSearch" class="grow" aria-label="Pesquisar novels" />
+        <button class="btn" id="novelSearchBtn" type="submit">Buscar</button>
+        <span id="novelCount" aria-live="polite" style="color:var(--muted); font-size:13px;"></span>
+      </form>
+      <div id="novelGrid" class="grid"></div>
+      <div id="novelEmpty" class="empty" style="display:none;">Nenhuma novel encontrada.</div>
+      <div style="text-align:center; margin-top:20px;">
+        <button class="btn btn-secondary" id="novelMore" style="display:none;" onclick="loadNovels(true)">Carregar mais</button>
       </div>
-      <div id="wntlGrid" class="grid"></div>
-      <div id="wntlEmpty" class="empty" style="display:none;">Nenhuma novel encontrada na WNTL.</div>
     </section>
 
     <!-- DOWNLOADED LIBRARY TAB -->
@@ -642,7 +662,7 @@
     <section id="tab-downloads" class="panel">
       <div class="toolbar" style="justify-content: space-between;">
         <div>
-          <strong>Fila de Downloads (.cbz)</strong>
+          <strong>Fila de downloads (CBZ e EPUB)</strong>
           <div id="downloadsRootPath" style="color: var(--muted); font-size: 12px; margin-top: 2px;"></div>
         </div>
         <button class="btn btn-secondary" onclick="openFolder('')">Abrir Pasta Downloads</button>
@@ -702,9 +722,16 @@
         <button class="btn btn-secondary btn-sm" onclick="selectLastN(10)">Últimos 10</button>
         <input type="text" id="rangeInput" placeholder="Ex: 1-10, 15" style="width: 130px; padding: 6px 10px; font-size:13px;" />
         <button class="btn btn-secondary btn-sm" onclick="applyRange()">Aplicar</button>
-        <span style="font-size:12px; color:var(--muted);">Dica: Shift+Clique seleciona intervalo</span>
+        <span id="novelPaging" style="display:none; align-items:center; gap:6px; flex-wrap:wrap">
+          <select id="novelChapterPage" aria-label="Página do índice" style="padding:5px; font-size:13px"></select>
+          <button id="novelAddPage" class="btn btn-secondary btn-sm" type="button" onclick="loadNovelPage(Number(document.getElementById('novelChapterPage').value))">Adicionar página</button>
+          <small style="color:var(--muted)">A seleção vale para as páginas carregadas.</small>
+        </span>
+        <button id="novelFill" class="btn btn-secondary btn-sm" type="button" style="display:none" title="Procura em outras fontes do mesmo idioma os números que faltam e os capítulos seguintes ao fim desta lista" onclick="fillNovelGaps()">Completar com outras fontes</button>
+        <span id="selectionHint" style="font-size:12px; color:var(--muted);">Shift + clique seleciona um intervalo</span>
         <span id="selectedCount" style="margin-left:auto; font-size: 13px; color: var(--muted);">0 selecionado(s)</span>
       </div>
+      <div id="novelFillInfo" aria-live="polite" style="display:none; padding:8px 18px; font-size:13px; color:var(--muted)"></div>
       <div id="chapterList" class="chapter-list"></div>
       <div class="modal-footer">
         <div id="mangaCompressionWrap" style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
@@ -790,8 +817,10 @@
     let currentChapters = [];
     let lastCheckedChapterIdx = null;
 
-    // WNTL Novels state
-    let wntlNovels = [];
+    let novels = [];
+    let novelRequest = 0;
+    let novelPage = 0;
+    let novelQuery = '';
     let novelReaderIdx = 0;
     let novelFontSize = 18;
 
@@ -943,7 +972,7 @@
         document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
         btn.classList.add('active');
         document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
-        if (btn.dataset.tab === 'novels' && wntlNovels.length === 0) loadWntlNovels();
+        if (btn.dataset.tab === 'novels' && !novelRequest) loadNovels();
         if (btn.dataset.tab === 'library') loadLibrary();
         if (btn.dataset.tab === 'logs') loadLogs();
       });
@@ -1337,11 +1366,12 @@
 
     // Modal & Chapters
     async function openMangaModal(item) {
-      if (item.source === 'WNTL' || item.format === 'EPUB') {
-        openWntlModal(item);
+      if (item.source === 'WNTL' || item.source === 'WEBNOVEL' || item.format === 'EPUB') {
+        openNovelModal(item);
         return;
       }
       currentModalType = 'manga';
+      resetNovelPages();
       document.getElementById('mangaCompressionWrap').style.display = 'flex';
       document.getElementById('startDownloadBtn').textContent = 'Baixar Selecionados (.cbz)';
 
@@ -1417,6 +1447,7 @@
 
     function closeModal() {
       document.getElementById('mangaModal').classList.remove('open');
+      if (currentModalType === 'novel') resetNovelPages();
     }
 
     function selectAllChapters(checked) {
@@ -1434,20 +1465,11 @@
       const raw = document.getElementById('rangeInput').value.trim();
       if (!raw) return;
       const chks = Array.from(document.querySelectorAll('.ch-chk'));
-      chks.forEach(c => c.checked = false);
-      raw.split(',').forEach(part => {
-        const p = part.trim();
-        if (p.includes('-')) {
-          const [a, b] = p.split('-').map(x => parseInt(x.trim(), 10));
-          if (!isNaN(a) && !isNaN(b)) {
-            for (let i = Math.min(a, b); i <= Math.max(a, b); i++) {
-              if (chks[i - 1]) chks[i - 1].checked = true;
-            }
-          }
-        } else {
-          const idx = parseInt(p, 10);
-          if (!isNaN(idx) && chks[idx - 1]) chks[idx - 1].checked = true;
-        }
+      const ranges = raw.split(',').map(part => part.trim().match(/^(\d+)(?:\s*-\s*(\d+))?$/))
+        .filter(Boolean).map(([, a, b = a]) => [Math.min(+a, +b), Math.max(+a, +b)]);
+      chks.forEach((box, idx) => {
+        const n = currentModalType === 'novel' ? currentChapters[idx].index + 1 : idx + 1;
+        box.checked = ranges.some(([a,b]) => n >= a && n <= b);
       });
       updateSelectedCount();
     }
@@ -1466,7 +1488,7 @@
         if (currentModalType === 'novel') {
           const indices = checked.map(c => Number(c.dataset.index));
           const selected = indices.map(i => currentChapters[i]).filter(Boolean);
-          const res = await apiFetch('/api/novels/wntl/download', {
+          const res = await apiFetch(novelApi(currentModalManga) + '/download', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ novel: currentModalManga, chapters: selected })
@@ -1501,58 +1523,145 @@
       }
     }
 
-    // WNTL Novels
-    document.getElementById('wntlSearch').addEventListener('input', renderWntlNovels);
+    function novelApi(item) {
+      const key = String(item.source || 'WNTL').toLowerCase();
+      if (!/^[a-z]+$/.test(key)) throw new Error('Fonte de novels inválida.');
+      return '/api/novels/' + key;
+    }
 
-    async function loadWntlNovels() {
-      const grid = document.getElementById('wntlGrid');
-      grid.innerHTML = '<div class="empty">Carregando catálogo da WNTL...</div>';
+    function novelLabel(item) {
+      const key = (item.source || 'WNTL').toLowerCase();
+      const value = key === 'wntl' ? key : key + '-' + (item.lang || 'en');
+      return Array.from(novelSource.options).find(o => o.value === value)?.textContent || item.source;
+    }
+
+    function webnovelLink(item, chapter) {
+      const link = document.createElement('a');
+      const locale = item.lang === 'pt' ? '/pt' : '';
+      link.href = `https://www.webnovel.com${locale}/book/${item.id}` + (chapter ? '/' + chapter.id : '');
+      link.textContent = chapter ? 'Ler no site da Webnovel ↗' : 'Abrir na Webnovel ↗';
+      link.style.color = 'var(--primary)';
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      return link;
+    }
+
+    const novelSource = document.getElementById('novelSource');
+    const novelSearch = document.getElementById('novelSearch');
+    const novelMore = document.getElementById('novelMore');
+    const novelGrid = document.getElementById('novelGrid');
+    const novelEmpty = document.getElementById('novelEmpty');
+    const novelCount = document.getElementById('novelCount');
+    function offerOtherSources(target, title) {
+      if (!title || /^(https?:\/\/|\d{15,22}$)/i.test(title)) return;
+      const choices = novelSource.cloneNode(true);
+      choices.removeAttribute('id');
+      choices.setAttribute('aria-label', 'Buscar este título em outra fonte');
+      choices.prepend(new Option('Buscar em outra fonte…', ''));
+      choices.value = '';
+      choices.onchange = () => {
+        if (!choices.value) return;
+        closeNovelReader();
+        closeModal();
+        novelSearch.value = title;
+        novelSource.value = choices.value;
+        novelSource.onchange();
+        if (!document.getElementById('tab-novels').classList.contains('active')) {
+          document.querySelector('[data-tab="novels"]').click();
+        }
+      };
+      target.append(' ', choices);
+    }
+
+    function setNovelSource() {
+      const local = novelSource.value === 'wntl';
+      novelSearch.placeholder = local ? 'Filtrar por título, autor ou gênero...'
+        : novelSource.value.startsWith('webnovel-') ? 'Buscar por título, link da obra ou ID...' : 'Buscar por título...';
+      document.getElementById('novelSearchBtn').textContent = local ? 'Atualizar' : 'Buscar';
+    }
+    novelSource.value = sessionStorage.getItem('novelSource') || 'novera-pt';
+    if (!novelSource.value) novelSource.value = 'novera-pt';
+    setNovelSource();
+    novelSource.onchange = () => {
+      sessionStorage.setItem('novelSource', novelSource.value);
+      setNovelSource();
+      loadNovels();
+    };
+    document.getElementById('novelForm').onsubmit = e => {
+      e.preventDefault();
+      loadNovels();
+    };
+    novelSearch.oninput = () => {
+      if (novelSource.value === 'wntl') renderNovels();
+    };
+
+    async function loadNovels(more = false) {
+      const request = ++novelRequest;
+      const [source, lang] = novelSource.value.split('-');
+      const page = more ? novelPage + 1 : 1;
+      if (!more) {
+        novelQuery = source === 'wntl' ? '' : novelSearch.value.trim();
+        novelPage = 0;
+        novels = [];
+        novelEmpty.style.display = 'none';
+        novelGrid.replaceChildren();
+      }
+      novelMore.style.display = 'none';
+      novelCount.textContent = 'Carregando...';
       try {
-        const res = await apiFetch('/api/novels/wntl');
+        const params = new URLSearchParams({ q: novelQuery, page, lang: lang || 'en' });
+        const res = await apiFetch(`/api/novels/${source}?${params}`);
         const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Erro ao carregar WNTL');
-        wntlNovels = data.items || [];
-        renderWntlNovels();
+        if (request !== novelRequest) return;
+        if (!res.ok) throw new Error(data.error || 'Erro ao carregar novels');
+        const seen = new Set(novels.map(mangaKey));
+        for (const item of data.items || []) {
+          const key = mangaKey(item);
+          if (!seen.has(key)) novels.push(item);
+          seen.add(key);
+        }
+        novelPage = page;
+        novelMore.style.display = data.hasMore ? 'inline-flex' : 'none';
+        renderNovels();
       } catch (err) {
-        grid.innerHTML = `<div class="empty" style="color:var(--danger)">Erro: ${escapeHtml(err.message)}</div>`;
+        if (request !== novelRequest) return;
+        novelCount.textContent = err.message;
+        offerOtherSources(novelCount, novelQuery);
+        if (more) novelMore.style.display = 'inline-flex';
       }
     }
 
-    function renderWntlNovels() {
-      const q = document.getElementById('wntlSearch').value.trim().toLowerCase();
-      const grid = document.getElementById('wntlGrid');
-      const empty = document.getElementById('wntlEmpty');
-      const countEl = document.getElementById('wntlCount');
+    function renderNovels() {
+      const q = novelSource.value === 'wntl' ? normalizeName(novelSearch.value) : '';
+      const list = novels.filter(n => !q ||
+        [...namesOf(n), n.author, n.genre].some(v => normalizeName(v).includes(q)));
 
-      const list = wntlNovels.filter(n => {
-        if (!q) return true;
-        return [...namesOf(n), n.author, n.genre].some(v => normalizeName(v).includes(normalizeName(q)));
-      });
-
-      countEl.textContent = `${list.length} novel(s)`;
-      grid.innerHTML = '';
-      empty.style.display = list.length ? 'none' : 'block';
+      novelCount.textContent = `${list.length} novel(s)`;
+      novelGrid.replaceChildren();
+      novelEmpty.style.display = list.length ? 'none' : 'block';
+      novelEmpty.textContent = 'Nenhuma novel encontrada.';
+      if (!list.length) offerOtherSources(novelEmpty, novelSearch.value.trim());
 
       list.forEach(item => {
         const card = document.createElement('div');
         card.className = 'card';
-        card.onclick = () => openWntlModal(item);
+        card.onclick = () => openNovelModal(item);
         const coverSrc = proxyImg(item.coverUrl, item.publicUrl, '');
         card.innerHTML = `
           <div class="cover-wrap">
             ${coverSrc ? `<img loading="lazy" src="${coverSrc}" alt="" />` : ''}
-            <span class="card-badge">${item.chapterCount || '?'} caps • ${escapeHtml(item.status || 'WNTL')}</span>
+            <span class="card-badge">${item.chapterCount ? escapeHtml(item.chapterCount) + ' caps • ' : ''}${escapeHtml(item.status || item.source)}</span>
           </div>
           <div class="card-body">
             <div class="card-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</div>
-            <div class="card-sub">${escapeHtml(item.author || item.genre || 'WNTL')}</div>
+            <div class="card-sub">${escapeHtml(item.author || item.genre || item.source)}</div>
           </div>
         `;
-        grid.appendChild(card);
+        novelGrid.appendChild(card);
       });
     }
 
-    async function openWntlModal(item) {
+    async function openNovelModal(item) {
       currentModalType = 'novel';
       currentModalManga = item;
       currentChapters = [];
@@ -1563,54 +1672,207 @@
       document.getElementById('mangaModal').classList.add('open');
       document.getElementById('modalCover').src = proxyImg(item.coverUrl, item.publicUrl, '');
       document.getElementById('modalTitle').textContent = item.title;
-      document.getElementById('modalSub').textContent = `WNTL${item.author ? ' • ' + item.author : ''} • Carregando capítulos...`;
+      resetNovelPages();
+      const source = novelLabel(item);
+      document.getElementById('modalSub').textContent = `${source} • Carregando capítulos...`;
       document.getElementById('modalDesc').textContent = item.description || '';
-      document.getElementById('chapterList').innerHTML = '<div class="empty">Buscando capítulos na WNTL...</div>';
+      if (item.source === 'WEBNOVEL' && /^[0-9]+$/.test(item.id)) {
+        document.getElementById('modalDesc').prepend(webnovelLink(item), document.createElement('br'));
+      }
+      document.getElementById('chapterList').innerHTML = '<div class="empty">Buscando capítulos...</div>';
       updateSelectedCount();
 
+      await loadNovelPage(1);
+    }
+
+    let chapterPages;
+    function resetNovelPages() {
+      chapterPages = { total: 1, loaded: new Set(), loading: false, locked: 0 };
+      document.getElementById('novelPaging').style.display = 'none';
+      document.getElementById('selectionHint').style.display = '';
+      document.getElementById('novelChapterPage').replaceChildren();
+      document.getElementById('novelAddPage').disabled = false;
+      document.getElementById('novelFill').style.display = 'none';
+      document.getElementById('novelFill').disabled = false;
+      document.getElementById('novelFillInfo').style.display = 'none';
+    }
+
+    function mergeChapterPage(existing, rows, page) {
+      const byFile = new Map(existing.map(ch => [ch.file, ch]));
+      rows.forEach((ch, idx) => {
+        if (!byFile.has(ch.file)) byFile.set(ch.file, {...ch, index: ch.index ?? idx, indexPage: page});
+      });
+      return Array.from(byFile.values()).sort((a, b) => a.index - b.index);
+    }
+
+    function updateChapterPages(page) {
+      const {total, loaded} = chapterPages;
+      const select = document.getElementById('novelChapterPage');
+      const show = total > 1 && loaded.size < total;
+      document.getElementById('novelPaging').style.display = show ? 'inline-flex' : 'none';
+      document.getElementById('selectionHint').style.display = show ? 'none' : '';
+      select.replaceChildren();
+      if (!show) return;
+      for (let n = 1; n <= total; n++) {
+        if (!loaded.has(n)) select.add(new Option(`Página ${n} de ${total}`, n));
+      }
+      if (page < total && !loaded.has(page + 1)) select.value = String(page + 1);
+    }
+
+    function selectedNovelFiles() {
+      return new Set(Array.from(document.querySelectorAll('.ch-chk:checked'),
+        box => currentChapters[Number(box.dataset.index)].file));
+    }
+
+    function renderNovelChapters(selected) {
+      const listEl = document.getElementById('chapterList');
+      listEl.innerHTML = '';
+      currentChapters.forEach((ch, idx) => {
+        const row = document.createElement('div');
+        row.className = 'chapter-row';
+        row.innerHTML = `
+          <label>
+            <input type="checkbox" class="ch-chk" data-index="${idx}" value="${escapeHtml(String(ch.id))}" />
+            <span class="ch-num">#${ch.index + 1}</span>
+            <span class="ch-title" title="${escapeHtml(ch.title)}">${escapeHtml(ch.title)}</span>
+            <span class="ch-scan">${escapeHtml(ch.from ? 'de ' + ch.from.label : ch.date || '')}</span>
+          </label>
+          ${ch.downloaded ? '<span class="pill-local">EM CACHE</span>' : ''}
+          <button class="btn btn-secondary btn-sm" onclick="openNovelChapter(${idx})">Ler</button>
+        `;
+        const chk = row.querySelector('.ch-chk');
+        chk.checked = selected.has(ch.file);
+        chk.addEventListener('click', (e) => {
+          if (e.shiftKey && lastCheckedChapterIdx !== null) {
+            const allChks = Array.from(document.querySelectorAll('.ch-chk'));
+            const start = Math.min(lastCheckedChapterIdx, idx);
+            const end = Math.max(lastCheckedChapterIdx, idx);
+            const state = chk.checked;
+            for (let i = start; i <= end; i++) allChks[i].checked = state;
+          }
+          lastCheckedChapterIdx = idx;
+          updateSelectedCount();
+        });
+        listEl.appendChild(row);
+      });
+      updateSelectedCount();
+    }
+
+    // "5, 6, 7, 9" reads better as "5–7, 9" when dozens of chapters are missing.
+    function numberRanges(numbers) {
+      const ranges = [];
+      for (const n of numbers) {
+        const last = ranges[ranges.length - 1];
+        if (last && last[1] + 1 === n) last[1] = n;
+        else ranges.push([n, n]);
+      }
+      return ranges.map(([a, b]) => a === b ? String(a) : `${a}–${b}`).join(', ');
+    }
+
+    function fillSummary(data) {
+      const parts = [!data.gaps ? 'Nenhum número faltando no meio desta fonte.'
+        : data.filled ? `Completei ${data.filled} de ${data.gaps} capítulos que faltavam.`
+        : `Faltam ${data.gaps} capítulos e nenhuma outra fonte pôde completar.`];
+      if (data.extra.length) parts.push(`Continuei depois do fim desta fonte: ${numberRanges(data.extra)}.`);
+      if (data.used.length) parts.push('Origem: ' + data.used.map(s => `${s.count} de ${s.label}`).join(', ') + '.');
+      if (data.missing.length) parts.push(`Ainda faltam: ${numberRanges(data.missing)}.`);
+      return parts.concat(data.notes).join(' ');
+    }
+
+    async function fillNovelGaps() {
+      const item = currentModalManga;
+      const state = chapterPages;
+      if (state.loading) return;
+      state.loading = true;
+      const btn = document.getElementById('novelFill');
+      const add = document.getElementById('novelAddPage');
+      const info = document.getElementById('novelFillInfo');
+      btn.disabled = add.disabled = true;
+      info.style.display = '';
+      info.textContent = 'Procurando os capítulos que faltam e conferindo a numeração. Pode levar um minuto...';
       try {
-        const res = await apiFetch(`/api/novels/wntl/chapters?id=${encodeURIComponent(item.id)}&title=${encodeURIComponent(item.title)}`);
+        const params = new URLSearchParams({ id: item.id, title: item.title, lang: item.lang || 'en', alt: item.altTitle || '' });
+        const res = await apiFetch(`${novelApi(item)}/fill?${params}`);
         const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Falha ao carregar capítulos');
-        currentChapters = data.chapters || [];
+        if (chapterPages !== state) return;
+        if (!res.ok) throw new Error(data.error || 'Falha ao procurar em outras fontes');
+        const selected = selectedNovelFiles();
+        const reading = currentChapters[novelReaderIdx];
+        // The server read the full index, so there are no more pages to add.
+        currentChapters = data.chapters.map(ch => ({...ch, indexPage: 1}));
+        if (reading) novelReaderIdx = currentChapters.findIndex(ch => ch.file === reading.file);
+        lastCheckedChapterIdx = null;
+        state.total = 1;
+        state.loaded = new Set([1]);
+        updateChapterPages(1);
+        renderNovelChapters(selected);
         document.getElementById('modalSub').textContent =
-          `WNTL${item.author ? ' • ' + item.author : ''} • ${currentChapters.length} capítulos`;
+          [novelLabel(item), item.author, `${currentChapters.length} capítulos`].filter(Boolean).join(' • ');
+        info.textContent = fillSummary(data);
+      } catch (err) {
+        if (chapterPages === state) info.textContent = err.message;
+      } finally {
+        state.loading = false;
+        if (chapterPages === state) btn.disabled = add.disabled = false;
+      }
+    }
+
+    async function loadNovelPage(page) {
+      const item = currentModalManga;
+      const state = chapterPages;
+      if (state.loading || state.loaded.has(page) || page > state.total || page < 1) return false;
+      const source = novelLabel(item);
+      state.loading = true;
+      const add = document.getElementById('novelAddPage');
+      add.disabled = true;
+      try {
+        const params = new URLSearchParams({ id: item.id, title: item.title, lang: item.lang || 'en', page });
+        const res = await apiFetch(`${novelApi(item)}/chapters?${params}`);
+        const data = await res.json();
+        if (chapterPages !== state) return false;
+        if (!res.ok) throw new Error(data.error || 'Falha ao carregar capítulos');
+        const selected = selectedNovelFiles();
+        const reading = currentChapters[novelReaderIdx];
+        currentChapters = mergeChapterPage(currentChapters, data.chapters || [], page);
+        if (reading) novelReaderIdx = currentChapters.indexOf(reading);
+        lastCheckedChapterIdx = null;
+        state.loaded.add(page);
+        state.total = Math.max(1, Math.min(data.pages || 1, 10000));
+        state.locked += data.lockedCount || 0;
+        updateChapterPages(page);
+        item.author = data.author || item.author || item.authors || '';
+        let total = `${currentChapters.length} capítulos`;
+        if (state.locked) total = `${currentChapters.length} disponíveis • ${state.locked} bloqueados no site`;
+        if (state.total > 1) total += ` • ${state.loaded.size} de ${state.total} páginas carregadas`;
+        if (data.offline) total = `Índice indisponível • ${currentChapters.length} em cache`;
+        document.getElementById('modalSub').textContent = [source, item.author, total].filter(Boolean).join(' • ');
 
         const listEl = document.getElementById('chapterList');
         listEl.innerHTML = '';
         if (!currentChapters.length) {
-          listEl.innerHTML = '<div class="empty">Nenhum capítulo encontrado.</div>';
-          return;
+          listEl.innerHTML = '<div class="empty">Nenhum capítulo disponível para leitura.</div>';
+          offerOtherSources(listEl.firstElementChild, item.title);
+          return false;
         }
-        currentChapters.forEach((ch, idx) => {
-          const row = document.createElement('div');
-          row.className = 'chapter-row';
-          row.innerHTML = `
-            <label>
-              <input type="checkbox" class="ch-chk" data-index="${idx}" value="${escapeHtml(String(ch.id))}" />
-              <span class="ch-num">#${idx + 1}</span>
-              <span class="ch-title" title="${escapeHtml(ch.title)}">${escapeHtml(ch.title)}</span>
-              <span class="ch-scan">${escapeHtml(ch.date || '')}</span>
-            </label>
-            ${ch.downloaded ? '<span class="pill-local">EM CACHE</span>' : ''}
-            <button class="btn btn-secondary btn-sm" onclick="openNovelChapter(${idx})">Ler</button>
-          `;
-          const chk = row.querySelector('.ch-chk');
-          chk.addEventListener('click', (e) => {
-            if (e.shiftKey && lastCheckedChapterIdx !== null) {
-              const allChks = Array.from(document.querySelectorAll('.ch-chk'));
-              const start = Math.min(lastCheckedChapterIdx, idx);
-              const end = Math.max(lastCheckedChapterIdx, idx);
-              const state = chk.checked;
-              for (let i = start; i <= end; i++) allChks[i].checked = state;
-            }
-            lastCheckedChapterIdx = idx;
-            updateSelectedCount();
-          });
-          listEl.appendChild(row);
-        });
+        renderNovelChapters(selected);
+        document.getElementById('novelFill').style.display = data.offline ? 'none' : '';
+        const first = currentChapters.findIndex(ch => ch.indexPage === page);
+        if (first >= 0) listEl.children[first].scrollIntoView({block:'nearest'});
+        return true;
       } catch (err) {
-        document.getElementById('chapterList').innerHTML = `<div class="empty" style="color:var(--danger)">Erro: ${escapeHtml(err.message)}</div>`;
+        if (chapterPages !== state) return false;
+        if (state.loaded.size) {
+          showToast(err.message);
+        } else {
+          document.getElementById('modalSub').textContent = source;
+          const listEl = document.getElementById('chapterList');
+          listEl.innerHTML = `<div class="empty" style="color:var(--danger)">Erro: ${escapeHtml(err.message)}</div>`;
+          offerOtherSources(listEl.firstElementChild, item.title);
+        }
+        return false;
+      } finally {
+        state.loading = false;
+        if (state === chapterPages) add.disabled = false;
       }
     }
 
@@ -1626,32 +1888,36 @@
       currentChapters.forEach((c, i) => {
         const opt = document.createElement('option');
         opt.value = String(i);
-        opt.textContent = `#${i + 1} - ${c.title}`;
+        opt.textContent = `#${c.index + 1} - ${c.title}`;
         sel.appendChild(opt);
       });
       sel.value = String(idx);
 
-      document.getElementById('novelPrevBtn').disabled = idx <= 0;
-      document.getElementById('novelNextBtn').disabled = idx >= currentChapters.length - 1;
-      document.getElementById('novelReaderInfo').textContent = `Capítulo ${idx + 1} / ${currentChapters.length}`;
+      document.getElementById('novelPrevBtn').disabled = idx <= 0 && ch.indexPage <= 1;
+      document.getElementById('novelNextBtn').disabled = idx >= currentChapters.length - 1 && ch.indexPage >= chapterPages.total;
+      document.getElementById('novelReaderInfo').textContent = chapterPages.loaded.size < chapterPages.total
+        ? `#${ch.index + 1} • Página ${ch.indexPage} de ${chapterPages.total}`
+        : `Capítulo ${idx + 1} / ${currentChapters.length}`;
       const contentEl = document.getElementById('novelReaderContent');
       contentEl.innerHTML = '<div class="empty">Carregando capítulo...</div>';
       document.getElementById('novelReaderBody').scrollTop = 0;
       applyNovelTheme();
 
       try {
-        const res = await apiFetch('/api/novels/wntl/chapter', {
+        const book = ch.from || currentModalManga;
+        const res = await apiFetch(novelApi(book) + '/chapter', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            novelId: currentModalManga.id,
-            novelTitle: currentModalManga.title,
+            novelId: book.id,
+            novelTitle: book.title,
             file: ch.file
           })
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Erro ao carregar');
 
+        if (currentChapters[novelReaderIdx] !== ch) return;
         const badge = document.getElementById('novelReaderSourceBadge');
         if (data.sourceType === 'local') {
           badge.className = 'pill-local';
@@ -1663,7 +1929,12 @@
         contentEl.innerHTML = `<h2 style="margin-bottom:18px; font-family:sans-serif;">${escapeHtml(ch.title)}</h2>` +
           renderMarkdownToHtml(data.content || '');
       } catch (err) {
+        if (currentChapters[novelReaderIdx] !== ch) return;
         contentEl.innerHTML = `<div class="empty" style="color:var(--danger)">Erro: ${escapeHtml(err.message)}</div>`;
+        if (currentModalManga.source === 'WEBNOVEL' && !ch.from) {
+          contentEl.appendChild(webnovelLink(currentModalManga, ch));
+        }
+        offerOtherSources(contentEl, currentModalManga.title);
       }
     }
 
@@ -1702,9 +1973,18 @@
       }
     }
 
-    function stepNovelReader(delta) {
-      const next = novelReaderIdx + delta;
-      if (next >= 0 && next < currentChapters.length) openNovelChapter(next);
+    async function stepNovelReader(delta) {
+      const ch = currentChapters[novelReaderIdx];
+      if (!ch || chapterPages.loading) return;
+      const adjacent = currentChapters[novelReaderIdx + delta];
+      const page = ch.indexPage + delta;
+      if (adjacent?.indexPage !== ch.indexPage && !chapterPages.loaded.has(page) &&
+          page >= 1 && page <= chapterPages.total) {
+        if (!await loadNovelPage(page)) return;
+        if (!document.getElementById('novelReaderOverlay').classList.contains('open')) return;
+      }
+      const idx = currentChapters.indexOf(ch);
+      if (idx >= 0) openNovelChapter(idx + delta);
     }
 
     function closeNovelReader() {
@@ -1879,11 +2159,12 @@
 
       const items = (libraryData.items || []).filter(item => {
         if (!q) return true;
-        return [...namesOf(item), item.source].some(v => normalizeName(v).includes(normalizeName(q)));
+        const label = item.format === 'EPUB' ? novelLabel(item) : item.source;
+        return [...namesOf(item), item.source, label].some(v => normalizeName(v).includes(normalizeName(q)));
       });
 
       const shownBytes = items.reduce((acc, it) => acc + (it.sizeBytes || 0), 0);
-      summary.textContent = `${items.length} mangá(s) • ${formatBytes(shownBytes)}`;
+      summary.textContent = `${items.length} obra(s) • ${formatBytes(shownBytes)}`;
       grid.innerHTML = '';
       empty.style.display = items.length ? 'none' : 'block';
 
@@ -1892,16 +2173,16 @@
         card.className = 'card';
         card.onclick = () => openMangaModal(item);
 
-        const primaryCover = item.coverUrl ? proxyImg(item.coverUrl, item.publicUrl, item.source) : (item.localThumbUrl || '');
+        const primaryCover = item.coverUrl ? proxyImg(item.coverUrl, item.publicUrl, item.format === 'EPUB' ? '' : item.source) : (item.localThumbUrl || '');
         const fallbackCover = item.localThumbUrl || '';
         card.innerHTML = `
           <div class="cover-wrap">
             ${primaryCover ? `<img loading="lazy" src="${primaryCover}" onerror="if(this.dataset.fb && this.src !== this.dataset.fb){this.src=this.dataset.fb}" data-fb="${escapeHtml(fallbackCover)}" alt="" />` : ''}
-            <span class="card-badge">${item.chaptersCount} cap(s) • ${formatBytes(item.sizeBytes)}</span>
+            <span class="card-badge">${item.chaptersCount} ${item.format === 'EPUB' ? 'EPUB' : 'cap(s)'} • ${formatBytes(item.sizeBytes)}</span>
           </div>
           <div class="card-body">
             <div class="card-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</div>
-            <div class="card-sub">${escapeHtml(item.source)}</div>
+            <div class="card-sub">${escapeHtml(item.format === 'EPUB' ? novelLabel(item) : item.source)}</div>
           </div>
         `;
         grid.appendChild(card);
@@ -1967,7 +2248,7 @@
               showToast(`Aviso: "${j.title}" terminou com falhas. Clique em Retomar na aba Downloads!`);
               loadLibrary();
             } else if (j.status === 'completed') {
-              showToast(`Concluído: "${j.title}" pronto em CBZ!`);
+              showToast(`"${j.title}" disponível em ${j.compression === 'EPUB' ? 'EPUB' : 'CBZ'}.`);
               loadLibrary();
             }
           }

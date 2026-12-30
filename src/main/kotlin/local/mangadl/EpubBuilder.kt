@@ -1,6 +1,9 @@
 package local.mangadl
 
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
 import java.io.File
+import javax.imageio.ImageIO
 import java.io.FileOutputStream
 import java.util.UUID
 import java.util.zip.CRC32
@@ -20,7 +23,9 @@ object EpubBuilder {
         description: String,
         chapters: List<EpubChapter>,
         coverBytes: ByteArray? = null,
+        language: String = "en",
     ) {
+        val lang = if (language == "pt") "pt" else "en"
         val bookId = "urn:uuid:${UUID.randomUUID()}"
         val safeTitle = escapeXml(bookTitle)
         val safeAuthor = escapeXml(author.ifBlank { "Unknown" })
@@ -64,10 +69,11 @@ hr { border: none; border-top: 1px solid #888; margin: 1.5em 0; }""",
             )
 
             // 4. Optional cover image
-            val hasCover = coverBytes != null && coverBytes.isNotEmpty()
+            val jpeg = coverBytes?.let(::jpegCover)
+            val hasCover = jpeg != null
             if (hasCover) {
                 zip.putNextEntry(ZipEntry("OEBPS/cover.jpg"))
-                zip.write(coverBytes!!)
+                zip.write(jpeg!!)
                 zip.closeEntry()
             }
 
@@ -90,7 +96,7 @@ hr { border: none; border-top: 1px solid #888; margin: 1.5em 0; }""",
                 val bodyHtml = markdownToXhtmlBody(ch.markdown)
                 val xhtml = """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>
-<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en">
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="$lang">
 <head>
   <meta charset="UTF-8"/>
   <title>$safeChTitle</title>
@@ -120,7 +126,7 @@ $bodyHtml
                 "OEBPS/nav.xhtml",
                 """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>
-<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="en">
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="$lang">
 <head>
   <meta charset="UTF-8"/>
   <title>Table of Contents</title>
@@ -164,7 +170,7 @@ $ncxNavPoints  </navMap>
     <dc:identifier id="BookId">$bookId</dc:identifier>
     <dc:title>$safeTitle</dc:title>
     <dc:creator>$safeAuthor</dc:creator>
-    <dc:language>en</dc:language>
+    <dc:language>$lang</dc:language>
     <dc:description>$safeDesc</dc:description>
 $coverMeta
   </metadata>
@@ -180,6 +186,27 @@ $spineItems  </spine>
         }
 
         tmpFile.publishTo(outputFile)
+    }
+
+    // Some catalogs supply WebP or PNG. The OPF and file name declare JPEG.
+    private fun jpegCover(bytes: ByteArray): ByteArray? {
+        if (bytes.size >= 3 && bytes[0] == (-1).toByte() && bytes[1] == (-40).toByte() && bytes[2] == (-1).toByte()) {
+            return bytes
+        }
+        return try {
+            val image = ImageIO.read(bytes.inputStream()) ?: return null
+            val rgb = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_RGB)
+            val g = rgb.createGraphics()
+            try {
+                g.drawImage(image, 0, 0, java.awt.Color.WHITE, null)
+            } finally {
+                g.dispose()
+            }
+            val out = ByteArrayOutputStream()
+            if (ImageIO.write(rgb, "jpeg", out)) out.toByteArray() else null
+        } catch (_: Exception) {
+            null // An unreadable optional image must not prevent reading the book.
+        }
     }
 
     private fun writeTextEntry(zip: ZipOutputStream, path: String, content: String) {

@@ -1,17 +1,21 @@
 package local.mangadl
 
+import kotlinx.coroutines.runBlocking
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.URLEncoder
 
-class WntlClient(private val context: CliMangaLoaderContext) {
+class WntlClient(context: CliMangaLoaderContext) : NovelClient(context, "WNTL") {
     private val baseUrl = "https://wntl.net"
     @Volatile private var cachedNovels: JSONArray? = null
     @Volatile private var cachedAt: Long = 0L
 
-    fun listNovels(query: String = ""): JSONArray {
+    override fun listNovels(query: String, page: Int, lang: String): JSONObject =
+        JSONObject().put("items", filteredNovels(query))
+
+    private fun filteredNovels(query: String): JSONArray {
         val all = fetchNovelsCached()
         val q = query.trim().lowercase()
         if (q.isEmpty()) return all
@@ -72,14 +76,14 @@ class WntlClient(private val context: CliMangaLoaderContext) {
         }
     }
 
-    fun getChapters(novelId: String, novelTitle: String, rootDownloadsDir: File): JSONArray {
+    override fun getChapters(novelId: String, novelTitle: String, rootDownloadsDir: File, lang: String): JSONObject {
         val encId = URLEncoder.encode(novelId, Charsets.UTF_8)
         val req = Request.Builder()
             .url("$baseUrl/api/chapters/$encId")
             .header("User-Agent", context.getDefaultUserAgent())
             .build()
 
-        val cacheDir = File(bookDirectory(rootDownloadsDir, novelRecord(novelId, novelTitle)), ".novel_cache")
+        val cacheDir = cacheDir(rootDownloadsDir, novelId, novelTitle)
 
         context.httpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) {
@@ -104,17 +108,11 @@ class WntlClient(private val context: CliMangaLoaderContext) {
                         .put("downloaded", cached),
                 )
             }
-            return out
+            return JSONObject().put("chapters", out)
         }
     }
 
-    fun fetchChapterMarkdown(novelId: String, file: String, novelTitle: String, rootDownloadsDir: File): Pair<String, String> {
-        val cacheDir = File(bookDirectory(rootDownloadsDir, novelRecord(novelId, novelTitle)), ".novel_cache")
-        val cachedFile = File(cacheDir, sanitizeFileName(file))
-        if (cachedFile.exists() && cachedFile.length() > 0L) {
-            return "local" to cachedFile.readText(Charsets.UTF_8)
-        }
-
+    override fun fetchChapter(novelId: String, file: String): String {
         val encId = URLEncoder.encode(novelId, Charsets.UTF_8)
         val encFile = URLEncoder.encode(file, Charsets.UTF_8)
         val req = Request.Builder()
@@ -123,27 +121,14 @@ class WntlClient(private val context: CliMangaLoaderContext) {
             .header("Referer", "$baseUrl/series/$encId")
             .build()
 
-        context.httpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) {
-                error("WNTL /api/chapter-content/$novelId/$file retornou HTTP ${resp.code}")
+        return runBlocking {
+            context.downloadLimits.fetch(req.url.host, source) {
+                context.httpClient.newCall(req).execute().use { resp ->
+                    if (resp.code == 429) throw NovelRateLimitException("Limite de consultas da WNTL atingido. Tente mais tarde.")
+                    check(resp.isSuccessful) { "WNTL /api/chapter-content/$novelId/$file retornou HTTP ${resp.code}" }
+                    resp.body.string()
+                }
             }
-            val text = resp.body.string()
-            return "online" to text
-        }
-    }
-
-    fun fetchCoverBytes(coverUrl: String): ByteArray? {
-        if (coverUrl.isBlank()) return null
-        return try {
-            val req = Request.Builder()
-                .url(coverUrl)
-                .header("User-Agent", context.getDefaultUserAgent())
-                .build()
-            context.httpClient.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) resp.body.bytes() else null
-            }
-        } catch (_: Exception) {
-            null
         }
     }
 }

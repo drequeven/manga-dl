@@ -53,7 +53,7 @@ class RegressionTest {
         val context = CliMangaLoaderContext()
         val manager = DownloadManager(context, root)
         check(manager.listJobs().getJSONObject(0).getBoolean("canRetry"))
-        check(manager.retryNovel("test", WntlClient(context)) != null)
+        check(manager.retryNovel("test") != null)
         for (i in 1..100) {
             if (JSONArray(state.readText()).getJSONObject(0).getJSONObject("progress").getString("status") == "completed") break
             Thread.sleep(50)

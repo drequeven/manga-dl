@@ -18,6 +18,7 @@ dependencies {
         exclude(group = "org.json", module = "json")
     }
     implementation("org.json:json:20240303")
+    implementation("org.jsoup:jsoup:1.21.2")
     implementation("com.squareup.okhttp3:okhttp:5.2.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
     implementation("org.sejda.imageio:webp-imageio:0.1.6")
@@ -85,6 +86,10 @@ tasks.named<Test>("test") {
     val sandbox = layout.buildDirectory.dir("test-runtime").get().asFile
     workingDir(sandbox)
     doFirst { sandbox.mkdirs() }
+}
+
+distributions.named("main") {
+    contents { from("iniciar-receptor.bat", "README.md") }
 }
 
 // Shareable distribution and separate opt-in private migration snapshot.

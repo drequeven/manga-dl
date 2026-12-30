@@ -22,7 +22,6 @@ class WebServer(
     private val context: CliMangaLoaderContext,
     private val downloadManager: DownloadManager,
 ) {
-    private val wntlClient = WntlClient(context)
     private val adultSources by lazy {
         context.parsers.sources.filter { it.contentType.name == "HENTAI" ||
             isAdult(JSONObject().put("name", it.name).put("title", it.title)) }.map { it.name }.toSet()
@@ -70,10 +69,10 @@ class WebServer(
         server.createContext("/api/logs") { ex -> handleGetLogs(ex) }
         server.createContext("/api/logs/clear") { ex -> handleClearLogs(ex) }
         server.createContext("/api/open-logs") { ex -> handleOpenLogs(ex) }
-        server.createContext("/api/novels/wntl") { ex -> handleWntlNovels(ex) }
-        server.createContext("/api/novels/wntl/chapters") { ex -> handleWntlChapters(ex) }
-        server.createContext("/api/novels/wntl/chapter") { ex -> handleWntlChapterContent(ex) }
-        server.createContext("/api/novels/wntl/download") { ex -> handleWntlDownload(ex) }
+        for (client in downloadManager.novelClients.values) {
+            val base = "/api/novels/${client.source.lowercase()}"
+            server.createContext(base) { ex -> handleNovel(ex, client, ex.requestURI.path.removePrefix(base)) }
+        }
 
         server.start()
     }
@@ -509,7 +508,7 @@ class WebServer(
         try {
             val body = JSONObject(ex.requestBody.use { it.readBytes() }.toString(Charsets.UTF_8))
             val id = body.optString("id", "").trim()
-            val job = downloadManager.retryNovel(id, wntlClient) ?: downloadManager.retryJob(id, ex.mode())?.toJson()
+            val job = downloadManager.retryNovel(id) ?: downloadManager.retryJob(id, ex.mode())?.toJson()
                 ?: return sendError(ex, 404, "Download '$id' não encontrado")
             sendJson(ex, 200, JSONObject().put("job", job))
         } catch (e: Exception) {
@@ -597,76 +596,58 @@ class WebServer(
         }
     }
 
-    private fun handleWntlNovels(ex: HttpExchange) {
+    private fun handleNovel(ex: HttpExchange, client: NovelClient, path: String) {
+        val method = when (path) {
+            "", "/chapters", "/fill" -> "GET"
+            "/chapter", "/download" -> "POST"
+            else -> return sendError(ex, 404, "Rota de novels inexistente")
+        }
+        if (ex.requestMethod != method) return sendError(ex, 405, "Method Not Allowed")
         try {
             val params = parseQuery(ex.requestURI.rawQuery)
-            val q = params["q"].orEmpty()
-            val items = wntlClient.listNovels(q)
-            sendJson(ex, 200, JSONObject().put("items", items))
-        } catch (e: Exception) {
-            AppLogger.error("WNTL", "Erro ao listar novels: ${e.message}", e)
-            sendError(ex, 500, e.message ?: "Erro ao listar novels da WNTL")
-        }
-    }
-
-    private fun handleWntlChapters(ex: HttpExchange) {
-        try {
-            val params = parseQuery(ex.requestURI.rawQuery)
-            val id = params["id"].orEmpty().trim()
-            val title = params["title"].orEmpty()
-            if (id.isBlank()) return sendError(ex, 400, "Parâmetro id obrigatório")
-            val chapters = wntlClient.getChapters(id, title, downloadManager.rootDownloadsDir)
-            sendJson(ex, 200, JSONObject().put("chapters", chapters))
-        } catch (e: Exception) {
-            AppLogger.error("WNTL", "Erro ao listar capítulos: ${e.message}", e)
-            sendError(ex, 500, e.message ?: "Erro ao listar capítulos da novel")
-        }
-    }
-
-    private fun handleWntlChapterContent(ex: HttpExchange) {
-        if (ex.requestMethod != "POST") {
-            sendError(ex, 405, "Method Not Allowed")
-            return
-        }
-        try {
-            val body = JSONObject(ex.requestBody.use { it.readBytes() }.toString(Charsets.UTF_8))
-            val novelId = body.optString("novelId", "")
-            val novelTitle = body.optString("novelTitle", "")
-            val file = body.optString("file", "")
-            val (sourceType, content) = wntlClient.fetchChapterMarkdown(novelId, file, novelTitle, downloadManager.rootDownloadsDir)
-            sendJson(
-                ex,
-                200,
-                JSONObject()
-                    .put("sourceType", sourceType)
-                    .put("content", content),
-            )
-        } catch (e: Exception) {
-            AppLogger.error("WNTL", "Erro ao carregar capítulo: ${e.message}", e)
-            sendError(ex, 500, e.message ?: "Erro ao carregar capítulo")
-        }
-    }
-
-    private fun handleWntlDownload(ex: HttpExchange) {
-        if (ex.requestMethod != "POST") {
-            sendError(ex, 405, "Method Not Allowed")
-            return
-        }
-        try {
-            val body = JSONObject(ex.requestBody.use { it.readBytes() }.toString(Charsets.UTF_8))
-            val novelJson = body.getJSONObject("novel")
-            if (ex.hidden(novelJson)) return sendError(ex, 403, "Obra oculta pelo filtro de conteúdo")
-            val chaptersArr = body.getJSONArray("chapters")
-            val list = mutableListOf<JSONObject>()
-            for (i in 0 until chaptersArr.length()) {
-                chaptersArr.optJSONObject(i)?.let { list.add(it) }
+            val lang = if (params["lang"] == "pt") "pt" else "en"
+            val root = downloadManager.rootDownloadsDir
+            val response = when (path) {
+                "" -> client.listNovels(params["q"].orEmpty(), params["page"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1, lang)
+                "/chapters" -> {
+                    val id = params["id"].orEmpty().trim()
+                    require(id.isNotBlank()) { "Parâmetro id obrigatório" }
+                    client.chaptersWithFallback(id, params["title"].orEmpty(), root, lang, params["page"]?.toIntOrNull() ?: 1)
+                }
+                "/fill" -> {
+                    val id = params["id"].orEmpty().trim()
+                    require(id.isNotBlank()) { "Parâmetro id obrigatório" }
+                    val book = novelRecord(id, params["title"].orEmpty(), client.source).put("altTitle", params["alt"].orEmpty())
+                    ChapterFill(downloadManager.novelClients.values, root) { !ex.hidden(it) }.complete(client, book, lang)
+                }
+                "/chapter" -> {
+                    val body = JSONObject(ex.requestBody.bufferedReader(Charsets.UTF_8).use { it.readText() })
+                    val (sourceType, content) = client.fetchChapterMarkdown(
+                        body.getString("novelId"), body.getString("file"), body.optString("novelTitle"), root,
+                    )
+                    JSONObject().put("sourceType", sourceType).put("content", content)
+                }
+                else -> {
+                    val body = JSONObject(ex.requestBody.bufferedReader(Charsets.UTF_8).use { it.readText() })
+                    val novel = body.getJSONObject("novel")
+                    require(novel.optString("source", client.source) == client.source) { "Fonte da novel incorreta" }
+                    if (ex.hidden(novel)) return sendError(ex, 403, "Obra oculta pelo filtro de conteúdo")
+                    val rows = body.getJSONArray("chapters")
+                    require(rows.length() > 0) { "Nenhum capítulo selecionado" }
+                    val job = downloadManager.enqueueNovelEpub(client, novel, List(rows.length()) { rows.getJSONObject(it) })
+                    JSONObject().put("job", job)
+                }
             }
-            if (list.isEmpty()) return sendError(ex, 400, "Nenhum capítulo selecionado")
-            val job = downloadManager.enqueueNovelEpub(wntlClient, novelJson, list)
-            sendJson(ex, 200, JSONObject().put("job", job))
+            sendJson(ex, 200, response)
+        } catch (e: IllegalArgumentException) {
+            sendError(ex, 400, e.message ?: "Parâmetros inválidos")
+        } catch (e: org.json.JSONException) {
+            sendError(ex, 400, "Dados da novel inválidos")
+        } catch (e: NovelAccessException) {
+            sendError(ex, 403, e.message ?: "Acesso indisponível")
         } catch (e: Exception) {
-            AppLogger.error("WNTL", "Erro ao iniciar download EPUB: ${e.message}", e)
-            sendError(ex, 500, e.message ?: "Erro ao iniciar download da novel")
+            AppLogger.error(client.source, "Erro em $path: ${e.message}", e)
+            sendError(ex, 502, e.message ?: "Erro ao acessar ${client.source}")
         }
     }
 

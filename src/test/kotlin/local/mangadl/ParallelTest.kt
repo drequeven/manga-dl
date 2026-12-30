@@ -1,6 +1,7 @@
 package local.mangadl
 
 import kotlinx.coroutines.*
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.json.JSONObject
 import org.junit.Rule
@@ -46,6 +47,91 @@ class ParallelTest {
         check(ahead == 0)
     }
 
+    @Test fun busySourceLeavesRoomForOtherBooksAndReleasesSlotsAfterCancellation() = runBlocking {
+        val jobs = SourceJobs(DownloadLimits(jobs = 4, jobsPerSource = 2))
+        val release = CompletableDeferred<Unit>()
+        val started = mutableListOf<String>()
+        fun start(source: String) = launch(start = CoroutineStart.UNDISPATCHED) {
+            jobs.withPermit(source) {
+                started += source
+                release.await()
+            }
+        }
+        val first = start("A")
+        val second = start("A")
+        val third = start("A")
+        val cancelled = start("A")
+        val others = listOf(start("B"), start("C"))
+        val waiting = start("D")
+        check(started == listOf("A", "A", "B", "C") && jobs.active == 4)
+        cancelled.cancelAndJoin()
+        waiting.cancelAndJoin()
+        first.cancelAndJoin()
+        withTimeout(2000) { while (started.size < 5) yield() }
+        check(started.last() == "A" && jobs.active == 4)
+        release.complete(Unit)
+        (others + second + third).joinAll()
+        check(jobs.active == 0)
+        check(runCatching { jobs.withPermit("D") { error("simulated failure") } }.isFailure)
+        check(jobs.active == 0)
+    }
+
+    @Test fun independentSourcesScaleButSharedServersAndMirrorsStayBounded() = runBlocking {
+        suspend fun peak(names: List<Pair<String, String>>, pages: Int = 8): Int = coroutineScope {
+            val limits = WorkLimits(DownloadLimits(pages = pages, perHost = 2))
+            val release = CompletableDeferred<Unit>()
+            var active = 0
+            var max = 0
+            val workers = names.map { (server, source) ->
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    limits.fetch(server, source) {
+                        max = maxOf(max, ++active)
+                        release.await()
+                        active--
+                    }
+                }
+            }
+            release.complete(Unit)
+            workers.joinAll()
+            check(active == 0)
+            max
+        }
+        val independent = List(8) { "host${it / 2}" to "source${it / 2}" }
+        check(peak(independent) == 8)
+        check(peak(independent, pages = 3) == 3)
+        check(peak(independent.map { "shared" to it.second }) == 2)
+        check(peak(independent.map { it.first to "same-source" }) == 2)
+    }
+
+    @Test fun source429LearnsAndPersistsLowerConcurrency() = runBlocking {
+        val learned = File(dir, "telegram-data/parallel.json")
+        val config = DownloadLimits(pages = 8, perHost = 4)
+        suspend fun peak(limits: WorkLimits): Int = coroutineScope {
+            val active = AtomicInteger()
+            val maximum = AtomicInteger()
+            (1..12).map {
+                launch {
+                    limits.fetch("cdn.example", "TEST_SOURCE") {
+                        maximum.accumulateAndGet(active.incrementAndGet(), ::maxOf)
+                        delay(8)
+                        active.decrementAndGet()
+                    }
+                }
+            }.joinAll()
+            maximum.get()
+        }
+
+        val firstRun = WorkLimits(config, learned)
+        check(peak(firstRun) == 4)
+        firstRun.throttle("cdn.example", "1", "TEST_SOURCE")
+        firstRun.throttle("cdn.example", "1", "TEST_SOURCE")
+
+        val nextRun = WorkLimits(config, learned)
+        check(peak(nextRun) == 2)
+        check(nextRun.status().contains("host:cdn.example=2"))
+        check(nextRun.status().contains("host:TEST_SOURCE=2"))
+    }
+
     @Test fun boundedConnectionsAndDiskPressure() = runBlocking {
         val limits = WorkLimits(DownloadLimits(pages = 3, perHost = 2, reserve = MIB, aheadBytes = MIB))
         var active = 0
@@ -82,8 +168,9 @@ class ParallelTest {
                 response(i + 1)
             }
         }
-        check(times.zipWithNext().all { (a, b) -> b - a >= 3400 })
-        check(times.all { start -> times.count { it in start until start + 60000 } <= 18 })
+        check(times.zipWithNext().all { (a, b) -> b - a >= 3158 })
+        check(times.all { start -> times.count { it in start until start + 60000 } <= 19 })
+        check(times.count { it < times.first() + 60000 } == 19)
         val before = time.get()
         gate.execute(null) { response(1) }
         check(time.get() == before)
@@ -96,6 +183,18 @@ class ParallelTest {
         check(starts.size == 4 && result.optInt("error_code") == 429)
         rate().execute(-13) { starts += time.get(); response(7) }
         check(starts.zipWithNext().all { (a, b) -> b - a > 47000 })
+    }
+
+    @Test fun httpFloodWaitUsesTheLongestServerDelayEvenWithNonJsonBodies() {
+        fun read(header: String, text: String) = okhttp3.Response.Builder()
+            .request(okhttp3.Request.Builder().url("https://example.invalid/").build())
+            .protocol(okhttp3.Protocol.HTTP_1_1).code(429).message("Too Many Requests")
+            .header("Retry-After", header).body(text.toResponseBody()).build().use { it.telegramResult() }
+        val plain = read("53", "busy")
+        check(!plain.getBoolean("ok") && plain.getInt("error_code") == 429)
+        check(plain.getJSONObject("parameters").getLong("retry_after") == 53L)
+        check(read("15", flood().toString()).getJSONObject("parameters").getLong("retry_after") == 47L)
+        check(read("58", flood().toString()).getJSONObject("parameters").getLong("retry_after") == 58L)
     }
 
     @Test fun interruptedMultipartStreamsOnlyMissingRanges() = runBlocking {
@@ -124,14 +223,14 @@ class ParallelTest {
         check(dir.listFiles()!!.none { ".part" in it.name })
     }
 
-    @Test fun uncertainDeliveryRequiresExplicitReplay() = runBlocking {
+    @Test fun uncertainDeliveryRetriesAutomatically() = runBlocking {
         val top = topic()
         val file = sample()
         var n = 0
         val sender = Delivery(top, {}, rate(), { _, _ -> if (++n == 1) JSONObject() else response(n) })
-        repeat(2) { check(runCatching { sender.send(top, shipment, file) }.isFailure) }
+        check(runCatching { sender.send(top, shipment, file) }.isFailure)
         check(file.isFile && n == 1)
-        check(sender.send(top, shipment.copy(job = "manual", replay = true), file))
+        check(sender.send(top, shipment, file))
         check(n == 2)
     }
 
@@ -151,6 +250,7 @@ class ParallelTest {
         val file = sample()
         val counter = AtomicInteger()
         val calls = java.util.Collections.synchronizedList(mutableListOf<Long>())
+        val overlap = java.util.concurrent.CountDownLatch(2)
         val gate = TelegramRate(File(dir, "shared.json"), time::get) {
             time.addAndGet(minOf(it, 100))
             Thread.yield()
@@ -158,9 +258,12 @@ class ParallelTest {
         val sender = Delivery(Any(), {}, gate, { target, part ->
             calls.add(time.get())
             counter.incrementAndGet()
+            overlap.countDown()
+            check(overlap.await(3, java.util.concurrent.TimeUnit.SECONDS))
             Thread.sleep(3)
             response(100 * target.thread + part.index)
-        }, maxFile = 1, partSize = 1, parallel = 2)
+        }, maxFile = 1, partSize = 1)
+        check(sender.parallel == 2)
         val topics = listOf(topic(1), topic(2))
         withTimeout(10000) {
             topics.map { top -> async(Dispatchers.IO) { sender.send(top, shipment, file) } }.awaitAll()
@@ -170,7 +273,7 @@ class ParallelTest {
             val ids = top.getJSONArray("sent").getJSONObject(0).getJSONArray("messageIds")
             check((0..9).all { ids.getInt(it) == 100 * top.getInt("thread") + it })
         }
-        check(calls.all { start -> calls.count { it in start until start + 60000 } <= 18 })
+        check(calls.all { start -> calls.count { it in start until start + 60000 } <= 19 })
     }
 
     @Test fun persistedJobsOrderCleanupAndLocalLibrary() = runBlocking {

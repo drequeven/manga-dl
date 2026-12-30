@@ -91,7 +91,10 @@ class BotPipelineTest {
                         check(value(1).readUtf8() == "-13" && value(2).readUtf8() == "21")
                         check(value(0).readShort().toInt() == 0x504b)
                         if (attempts.incrementAndGet() == 2) code = 429
-                        else documents += value(3).readUtf8().take(4)
+                        else {
+                            result.put("document", JSONObject().put("file_id", "f${ids.get()}"))
+                            documents += value(3).readUtf8().substringBefore('_')
+                        }
                     }
                     "sendMessage", "editMessageText" -> Unit
                     else -> error("Unexpected bot call")
@@ -115,11 +118,16 @@ class BotPipelineTest {
                 }
             }
             check(topics.get() == 1 && rate.floods.get() == 1)
-            check(documents.toList() == listOf("0001", "0002", "0003", "0004")) { documents.toString() }
+            check(documents.toList() == listOf("0001-0003", "0004")) { documents.toString() }
             check(hits.get() == 5 && ctx.downloadLimits.limited.get() == 1)
             val saved = JSONObject(state.readText()).getJSONObject("topics")
             val top = saved.getJSONObject(saved.keys().next())
             check(top.getJSONArray("sent").length() == 4 && top.getJSONObject("pending").length() == 0)
+            val rows = top.getJSONArray("sent").objects()
+            check(rows.map { it.optInt("number") } == listOf(1, 2, 3, 4))
+            check(rows.map { it.optInt("slot") } == listOf(1, 2, 3, 0))
+            check(rows.map { it.getInt("messageId") }.distinct().size == 2)
+            check(rows.take(3).map { it.getJSONArray("fileIds").getString(0) }.distinct().size == 1)
             check(dm.listJobs().length() == 1 && dm.listJobs().getJSONObject(0).getInt("delivered") == 4)
             check(dm.rootDownloadsDir.walk().none { it.extension == "cbz" || it.extension == "tmp" })
         } finally {

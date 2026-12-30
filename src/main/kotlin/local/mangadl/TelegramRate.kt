@@ -1,12 +1,29 @@
 package local.mangadl
 
+import okhttp3.Response
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 
+/** Apply the same pause to uploads, commands and downloads, even for a plain HTTP 429. */
+internal fun Response.telegramResult(): JSONObject {
+    val json = runCatching { JSONObject(body.string()) }.getOrElse {
+        JSONObject().put("ok", false).put("description", "HTTP $code")
+    }
+    if (!isSuccessful) json.put("ok", false).put("error_code", code)
+    if (code == 429) {
+        header("Retry-After")?.let { value ->
+            val params = json.optJSONObject("parameters") ?: JSONObject()
+            val seconds = (retryMillis(value) + 999) / 1000
+            json.put("parameters", params.put("retry_after", maxOf(params.optLong("retry_after"), seconds)))
+        }
+    }
+    return json
+}
+
 /** One queue for all writes by a bot. Topics in a forum share the same chat ID.
- * 3400 ms spacing limits a group to at most 18 starts in any rolling minute.
+ * 3158 ms spacing limits a group to at most 19 starts in any rolling minute.
  * Reserve before dispatch so a restart can't reset the budget. */
 internal class TelegramRate(
     private val file: File,
@@ -19,7 +36,8 @@ internal class TelegramRate(
     private val tickets = ArrayList<Ticket>()
     private var priorityRuns = 0
     val floods = AtomicInteger()
-    private val groupInterval = (60000L / limit("TG_PER_MINUTE", 18, 18) + 1).coerceAtLeast(3400)
+    private val groupBudget = limit("TG_PER_MINUTE", 19, 19)
+    private val groupInterval = (60000L + groupBudget - 1) / groupBudget
     private fun persist() {
         deadlines.keys().asSequence().toList().filter { deadlines.optLong(it) <= now() }.forEach { deadlines.remove(it) }
         file.writeSafely(deadlines.toString())
@@ -62,7 +80,7 @@ internal class TelegramRate(
 
     fun status() = synchronized(lock) {
         val remaining = (deadlines.optLong("pause") - now()).coerceAtLeast(0)
-        "Telegram · ${tickets.size} aguardando · intervalo de grupo ${groupInterval} ms · " +
+        "Telegram · ${tickets.size} aguardando · grupo $groupBudget/min · intervalo de grupo ${groupInterval} ms · " +
             "429 ${floods.get()} · pausa ${(remaining + 999) / 1000}s"
     }
 

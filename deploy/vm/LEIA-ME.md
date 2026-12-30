@@ -24,7 +24,7 @@ O cronograma mantém o serviço disponível. Para pedir capítulos novos, use `/
 | Comando | O que faz |
 |---|---|
 | `/buscar nome da obra` | Procura nas fontes liberadas (ou no idioma padrão, se não houver lista) |
-| `/baixar N [qtd]` | Usa o resultado N da última busca do chat, cria ou reutiliza o tópico e baixa a quantidade pedida de capítulos pendentes. Exemplos de uso incluem `/baixar 1 5`, `/baixar 1 todos`, `/baixar 1 3 fonte=ASURASCANS` |
+| `/baixar N [qtd]` | Em resposta a uma busca, escolhe o resultado N da lista, cria ou reutiliza o tópico e baixa a quantidade pedida de capítulos pendentes. Exemplos de uso incluem `/baixar 1 5`, `/baixar 1 todos`, `/baixar 1 3 fonte=ASURASCANS` |
 | `/obras` | Lista as obras com tópico e o número de cada uma |
 | `/atualizar N [qtd\|todos]` | Continua a obra N de onde parou (pega capítulos novos) |
 | `/enviar N [qtd\|todos]` | Baixa de novo e reenvia no tópico da obra N |
@@ -41,7 +41,36 @@ O cronograma mantém o serviço disponível. Para pedir capítulos novos, use `/
 
 O bot exige o ID do dono na primeira execução. Só esse usuário envia comandos. Importe o backup no privado e peça os capítulos no grupo que deve recebê-los. Use `/status` para verificar o fórum. `/id` indica o chat e o tópico, e `/ajuda` lista os comandos.
 
-Uma faixa usa a posição na lista da fonte, começando em 1. Sem quantidade, o padrão é um capítulo. `/apagar N` mantém o registro dos envios. `/apagar N tudo` também retira do registro os envios removidos ou já ausentes.
+Ao pedir capítulos à fonte, a faixa usa a posição na lista da fonte, começando em 1. Sem quantidade, o padrão é um capítulo. `/apagar N` mantém o registro dos envios. `/apagar N tudo` também retira do registro os envios removidos ou já ausentes.
+
+## Combos no PC
+
+Dentro do tópico da obra, mande o comando como mensagem nova. O bot usa os envios registrados naquele tópico e mantém os originais. Responder à lista de `/buscar` continua escolhendo um resultado da pesquisa.
+
+| No tópico | O que chega ao PC |
+|---|---|
+| `/baixar` | Um CBZ com todos os capítulos salvos e registrados. |
+| `/baixar 20` | Até 20 capítulos ainda sem confirmação no PC. |
+| `/baixar 30-50` | Do capítulo 30 ao 50, inclusive, entre os disponíveis. |
+| `/baixar ultimos 10` | Os dez finais, em ordem de leitura. |
+| `/baixar cancelar` | Retira o pedido que aguarda o PC. Se a montagem começou, ela pode terminar. |
+
+A seleção usa o número no título do capítulo, depois o número registrado e por último a posição. Inclui o capítulo 0. O progresso é por tópico e conta os capítulos dos combos concluídos, inclusive faixas. O bot não acompanha a página lida no celular. Em caso de falha, repita o pedido. O PC reutiliza capítulos verificados em `downloads/.combos/` e só publica o CBZ completo na pasta da obra dentro de `downloads/`. Copie esse CBZ para o celular. Reserve espaço para o cache e o combo. `MANGA_DL_PC_DIR` muda o destino.
+
+**Pacotes por obra.** Por padrão o bot reúne até 3 capítulos consecutivos do mesmo volume em um CBZ de até 19 MiB. Ele preserva os números e a ordem das páginas. Uma faixa como `/baixar 8-9` inclui só esses capítulos, mesmo que o arquivo também contenha o 7. O PC baixa até 4 arquivos em paralelo, busca cada pacote uma vez e confere os arquivos antes de publicar. Capítulos maiores continuam divididos em partes. Atualize o receptor antes da VM. Pedidos com pacotes usam a extensão `.pack` e ficam na fila se o receptor for antigo.
+
+**Arquivos antigos.** Abra o privado do bot e mande `/start` uma vez. No primeiro pedido de um arquivo sem `file_id`, o bot [encaminha uma cópia silenciosa](https://core.telegram.org/bots/api#forwardmessage) ao privado do dono, registra o identificador e tenta excluir a cópia. Se falhar a limpeza, confira o privado. Arquivos apagados, protegidos contra encaminhamento ou com partes antigas acima do [limite de 20 MB](https://core.telegram.org/bots/api#getfile) podem exigir recuperação manual. O histórico depende de `telegram-data/state.json`. Arquivos avulsos enviados por outras pessoas não entram na lista.
+
+**Recuperação em lote.** Na pasta de trabalho que contém `telegram-data/state.json`, use o lançador `build/install/manga-dl/bin/manga-dl.bat --indexar-telegram` no Windows ou `bin/manga-dl --indexar-telegram` na VM. A simulação conta os documentos sem identificador local no grupo atual, respeitando o filtro. Na VM, aguarde a sincronização do índice do PC e defina `MANGA_DL_PC_QUEUE` também no terminal do comando. Para recuperar, pare o bot e acrescente `--confirmar` ao comando com `TELEGRAM_BOT_TOKEN` ou `TELEGRAM_BOT_TOKEN_FILE` configurado. O comando confirmado reaproveita os identificadores da pasta sincronizada. Só os documentos que faltarem nos dois lados passam pelo privado. Os identificadores ficam salvos a cada confirmação, sem avançar o progresso de leitura. Se interromper, confira o privado e repita para recuperar apenas os documentos restantes.
+
+**Bot no próprio Windows.** Sem `MANGA_DL_PC_QUEUE`, o bot monta os combos diretamente no computador. No Linux, defina explicitamente `MANGA_DL_PC_DIR` para gravar na própria máquina ou em um disco montado.
+
+**Bot no MUSE e receptor no Windows.** Só a VM recebe comandos. O receptor lê pedidos e baixa os documentos do Telegram diretamente para o PC. Ao iniciar, o receptor também disponibiliza na pasta o índice de arquivos recuperados neste PC. Pedidos, confirmações e índice são criptografados. A VM aproveita as referências do mesmo dono, tópico, mensagem e tamanho quando o índice já está sincronizado. Use uma pasta privada, vazia e exclusiva com sincronização nos dois sentidos.
+
+1. Atualize o bot na VM preservando o estado. Dê ao serviço acesso de leitura e escrita à pasta sincronizada. Defina `MANGA_DL_PC_QUEUE` no ambiente do serviço com o caminho local da VM, por exemplo `MANGA_DL_PC_QUEUE=/mnt/drive/MangaDL-Fila` em `/etc/manga-dl.env`. A pasta precisa estar montada e acessível para o usuário do serviço. Reinicie o serviço atualizado.
+2. No Windows, defina `MANGA_DL_PC_QUEUE` para a mesma pasta no PC. O lançador usa `G:\Meu Drive\MangaDL-Fila` por padrão se o Drive estiver nessa unidade. Use o mesmo token por `TELEGRAM_BOT_TOKEN` ou `TELEGRAM_BOT_TOKEN_FILE`, caminho de um arquivo privado fora do projeto. Não coloque o token na pasta sincronizada.
+3. Rode `iniciar-receptor.bat` no Windows. O modo `--receber-pc` dispensa catálogo e nunca usa `getUpdates`. Para fazer uma única verificação, use `iniciar-receptor.bat --uma-vez`. Deixe o receptor aberto para processar novos pedidos. Se o PC estiver desligado, o pedido aguarda a próxima execução.
+4. Peça `/baixar 1` no tópico. Confira o CBZ na pasta da obra e a confirmação no Telegram. `/status` informa quantos combos aguardam o PC. Em caso de espera prolongada, verifique a sincronização, o token e o receptor. Retire o pedido com `/baixar cancelar` antes de mudar a pasta.
 
 ## Fontes liberadas
 
@@ -70,13 +99,15 @@ Mande o arquivo de backup do Futon (`.zip` ou `.bk`) no privado do bot. O arquiv
 
 ## Fila e envios
 
-O bot prepara até duas obras e dois capítulos de cada vez por obra. Os capítulos prontos aguardam a vez no próprio tópico. Uma falha interrompe a sequência daquela obra para não deixar um buraco na leitura. O comando `/status` mostra a fila, o progresso das páginas, as pausas e os limites ativos.
+O bot prepara até quatro obras e dois capítulos de cada vez por obra. Os capítulos prontos aguardam a vez no próprio tópico. Uma falha interrompe a sequência daquela obra para não deixar um buraco na leitura.
+
+Uma fonte pode ocupar até duas vagas de obra. A terceira obra dessa fonte aguarda sem reservar uma vaga global. Fontes diferentes que usam o mesmo servidor compartilham o teto de duas transferências de páginas nele. O comando `/status` mostra as fontes das obras ativas e a quantidade de pedidos na fila. O comando `/baixar` dentro de um tópico usa o Telegram e continua com limite próprio.
 
 - Os temporários do Telegram ficam em `downloads/.telegram/`. Os CBZ da biblioteca local ficam separados.
-- O bot confere o CBZ antes de publicá-lo. Acima de 49 MiB, ele lê partes de 45 MiB diretamente do original. Para juntar as partes, concatene os arquivos em ordem numérica.
-- Cada parte tem confirmação própria. Depois de uma interrupção, o bot retoma os trabalhos ativos do Telegram e ignora as partes confirmadas. Para uma falha definitiva, resolva a causa e use `/atualizar N todos` ou repita a faixa pedida. Se o resultado do envio for incerto, confira o tópico antes de usar `/enviar N 5-5` para repetir, por exemplo, a posição 5. Um reenvio explícito recomeça o capítulo.
+- Para novos envios acima de 19 MiB, o bot lê partes de até 19 MiB diretamente do original. O receptor junta as partes automaticamente. As entregas já iniciadas preservam a divisão original.
+- Cada parte tem confirmação própria. Depois de uma interrupção, o bot retoma os trabalhos ativos do Telegram e ignora as partes confirmadas. Se cair durante um envio e não souber se o Telegram aceitou, ele repete automaticamente a parte ao retomar; isso pode criar uma cópia duplicada quando a tentativa anterior chegou. Para uma falha definitiva, resolva a causa e use `/atualizar N todos` ou repita a faixa pedida.
 - O bot apaga o CBZ temporário só após gravar todos os IDs e atualizar a fila. Não edite os CBZ pendentes no disco. Preserve os horários dos arquivos durante uma migração.
-- O grupo inteiro compartilha o limite de 18 operações em qualquer janela de 60 s e 3,4 s de intervalo mínimo. Respostas, edições, abertura de tópicos e partes consomem esse orçamento. O bot grava as pausas em `telegram-data/rate.json` e respeita `retry_after` mesmo se passar de 35 s. Não há envios pagos. Veja os [limites do Telegram](https://core.telegram.org/bots/faq#my-bot-is-hitting-limits-how-do-i-avoid-this) e [parâmetros de espera](https://core.telegram.org/bots/api#responseparameters).
+- O grupo inteiro compartilha o limite de 19 operações em qualquer janela de 60 s e 3,158 s de intervalo mínimo. Respostas, edições, abertura de tópicos e partes consomem esse orçamento. O bot grava as pausas em `telegram-data/rate.json` e respeita `retry_after` mesmo se passar de 35 s. Não há envios pagos. Veja os [limites do Telegram](https://core.telegram.org/bots/faq#my-bot-is-hitting-limits-how-do-i-avoid-this) e [parâmetros de espera](https://core.telegram.org/bots/api#responseparameters).
 
 ## Recursos da VM
 
@@ -84,23 +115,41 @@ Estes são os padrões em instalações novas. Para alterar um deles, edite a li
 
 ```ini
 MANGA_DL_SEARCH_PARALLEL=10
-MANGA_DL_JOB_PARALLEL=2
+MANGA_DL_JOB_PARALLEL=4
+MANGA_DL_JOBS_PER_SOURCE=2
 MANGA_DL_CHAPTER_PARALLEL=2
-MANGA_DL_PAGE_PARALLEL=4
+MANGA_DL_PAGE_PARALLEL=8
 MANGA_DL_HOST_PARALLEL=2
 MANGA_DL_CONVERT_PARALLEL=1
-MANGA_DL_AHEAD_CHAPTERS=3
+MANGA_DL_AHEAD_CHAPTERS=5
 MANGA_DL_AHEAD_MIB=256
 MANGA_DL_MIN_FREE_MIB=384
-MANGA_DL_TG_UPLOAD_PARALLEL=1
-MANGA_DL_TG_PER_MINUTE=18
+MANGA_DL_TG_UPLOAD_PARALLEL=2
+MANGA_DL_TG_PER_MINUTE=19
+MANGA_DL_TG_BUNDLE_CHAPTERS=3
 ```
 
-- O teto global de rede vale para as transferências de páginas. A fonte e o servidor têm limites próprios. Após um 429 da fonte, o bot aguarda o prazo de `Retry-After` e reduz a concorrência nela por um minuto. A busca usa `MANGA_DL_SEARCH_PARALLEL` separadamente.
+Para o teste de concorrência no teto, use este perfil em `/etc/manga-dl.env` e reinicie o serviço:
+
+```ini
+MANGA_DL_JOB_PARALLEL=6
+MANGA_DL_JOBS_PER_SOURCE=6
+MANGA_DL_CHAPTER_PARALLEL=6
+MANGA_DL_PAGE_PARALLEL=12
+MANGA_DL_HOST_PARALLEL=6
+```
+
+O bot começa no teto configurado. Ao receber 429, reduz pela metade os limites da fonte e do servidor e guarda o resultado em `telegram-data/parallel.json`. Nas execuções seguintes começa pelos limites aprendidos. Remova esse arquivo com o serviço parado somente para repetir o teste desde o teto.
+
+- Instalações já configuradas preservam os valores de `/etc/manga-dl.env`. Para usar os novos padrões, confira as variáveis de envio e de antecipação acima. A janela de 5 permite adiantar mais 2 capítulos enquanto o pacote de 3 é enviado. O número de capítulos por arquivo vai de 1 a 12 e fica limitado à janela. Use 1 para enviar separadamente.
+- No receptor do PC, `MANGA_DL_PC_DOWNLOAD_PARALLEL` controla os downloads de documentos por pedido. O padrão é 4, com intervalo de 1 a 8. As partes de um documento são gravadas em ordem.
+- O teto global de rede vale para as transferências de páginas. A fonte e o servidor têm limites próprios. Após um 429, o bot aguarda `Retry-After` e reduz pela metade os limites de concorrência daquela fonte e servidor. O aprendizado fica em `telegram-data/parallel.json` e vale nas próximas execuções. Para testar novamente no teto configurado, pare o bot e remova esse arquivo. A busca usa `MANGA_DL_SEARCH_PARALLEL` separadamente.
 - Para uma VM pequena, comece com uma obra, um capítulo, duas páginas globais e dois capítulos na janela. Mantenha uma conversão e um envio. O heap do Java vai de 32 a 384 MiB. Reserve RAM adicional para o sistema, bibliotecas nativas, Go e buffers.
 - A janela por obra inclui o capítulo atual. O limite em MiB freia a antecipação com base nos CBZ em fila e nos temporários da obra. É um limite de admissão. Transferências já iniciadas e o capítulo necessário para avançar podem excedê-lo. Com espaço insuficiente, o cache fica disponível para retomar.
 - Ajuste uma variável por vez e compare capítulos entregues por hora, erros, RAM e disco. Só aumente as conexões se a fonte permitir. Para uploads demorados, teste até dois envios em tópicos distintos com o mesmo orçamento por grupo. Subir o limite de rede não acelera um grupo que já atingiu o teto de mensagens.
 - O pacote híbrido traz Go para Linux x86-64 e ARM64. O auxiliar verifica imagens e, em uma CPU lógica, também monta os CBZ. Com mais CPUs, o Kotlin monta os CBZ por padrão. Use `MANGA_DL_GO_CBZ=1` ou `0` para forçar a escolha. O Kotlin verifica os arquivos e assume as tarefas se o auxiliar falhar. A VM precisa de Java 21 ou superior e systemd. Não precisa de Go.
+
+Em uma atualização, confira os valores de `MANGA_DL_JOB_PARALLEL` e `MANGA_DL_PAGE_PARALLEL` em `/etc/manga-dl.env`. Valores explícitos de 2 e 4 mantêm os limites anteriores. Use 4 e 8 para adotar os padrões. Para seis fontes independentes, a configuração global máxima testada foi de 6 obras e 12 páginas. O teto de 6 por servidor é experimental: o ajuste adaptativo reduz a concorrência quando a fonte responde 429 e grava o valor aprendido; mudanças nos limites podem ser redescobertas removendo `telegram-data/parallel.json` com o bot parado.
 
 ## Gerar e instalar o pacote limpo
 
@@ -142,6 +191,14 @@ Pause o agendador e desative a nova instância com `sudo systemctl disable --now
 ### Validação local
 
 Os testes de integração usam um servidor de páginas em loopback, um Telegram simulado e um relógio controlado. Para repeti-los, rode `./gradlew test`, `go -C worker test ./...` e `node --test src/test/js/catalog.test.cjs`. A suíte usa dados de teste e dispensa token e conta reais.
+
+#### Fontes diferentes no PC em 29/12/2026
+
+No teste local de 29/12/2026, quatro servidores independentes entregaram 96 páginas de oito capítulos. Com espera simulada de 120 ms por página, o tempo médio de duas execuções caiu de 5,46 s para 3,65 s (33% menos tempo). A fila chegou a oito transferências, com no máximo duas por servidor. Quando as quatro fontes usaram um servidor comum, o pico ficou em duas. A comparação inclui a gravação dos CBZ. As páginas conferiram em ordem, tamanho e CRC. Os tempos de sites reais e de envio ao Telegram dependem da conexão.
+
+Com apenas duas fontes independentes, o pico já era de quatro transferências e permaneceu igual. Em duas rodadas com 96 páginas distribuídas entre quatro obras, o tempo médio passou de 4,97 s para 4,88 s. O ganho expressivo depende de ter mais fontes e servidores disponíveis ao mesmo tempo.
+
+Com seis fontes e 144 páginas, as médias locais foram de 5,61 s com quatro obras e oito páginas simultâneas e 4,58 s com seis obras e doze páginas simultâneas. Cada média inclui três execuções. Em uma execução monitorada de cada configuração, os picos amostrados de memória de Java e Go foram de 133,6 MiB e 152,2 MiB respectivamente. Esses números incluem o servidor HTTP de teste.
 
 #### Resultado no PC em 27/12/2026
 

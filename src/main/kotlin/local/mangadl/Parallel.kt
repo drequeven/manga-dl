@@ -1,8 +1,11 @@
 package local.mangadl
 
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import org.json.JSONObject
 import java.io.File
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -15,15 +18,31 @@ internal fun limit(key: String, default: Int, max: Int) =
 
 internal const val MIB = 1024L * 1024
 internal data class DownloadLimits(
-    val jobs: Int = limit("JOB_PARALLEL", 2, 4),
+    val jobs: Int = limit("JOB_PARALLEL", 4, 6),
     val chapters: Int = limit("CHAPTER_PARALLEL", 2, 6),
-    val pages: Int = limit("PAGE_PARALLEL", 4, 12),
+    val pages: Int = limit("PAGE_PARALLEL", 8, 12),
     val perHost: Int = limit("HOST_PARALLEL", 2, 6),
     val conversions: Int = limit("CONVERT_PARALLEL", 1, 2),
-    val ahead: Int = limit("AHEAD_CHAPTERS", 3, 12),
+    val ahead: Int = limit("AHEAD_CHAPTERS", 5, 12),
     val aheadBytes: Long = limit("AHEAD_MIB", 256, 4096) * MIB,
     val reserve: Long = limit("MIN_FREE_MIB", 384, 8192) * MIB,
-)
+    val jobsPerSource: Int = minOf(jobs, limit("JOBS_PER_SOURCE", 2, 6)),
+) {
+    // A larger global budget should not launch more page workers for each individual chapter.
+    val pageWorkers = minOf(pages, perHost * 2)
+}
+
+/** Acquire the source slot first. Waiting for a busy source must not occupy a global job. */
+internal class SourceJobs(private val config: DownloadLimits) {
+    private val global = Semaphore(config.jobs)
+    private val bySource = ConcurrentHashMap<String, Semaphore>()
+    val active get() = config.jobs - global.availablePermits
+
+    suspend fun <T> withPermit(source: String, block: suspend () -> T): T {
+        val local = bySource.computeIfAbsent(source) { Semaphore(config.jobsPerSource) }
+        return local.withPermit { global.withPermit { block() } }
+    }
+}
 
 internal fun retryMillis(header: String?, now: Long = System.currentTimeMillis()): Long {
     val seconds = header?.trim()?.toLongOrNull()
@@ -34,15 +53,98 @@ internal fun retryMillis(header: String?, now: Long = System.currentTimeMillis()
     }.getOrDefault(5000)
 }
 
-internal class WorkLimits(val config: DownloadLimits = DownloadLimits()) {
-    private class Host(val slots: Semaphore) {
+private class AdaptiveSemaphore(initial: Int, private val maximum: Int) {
+    private val lock = Mutex()
+    private val waiters = ArrayDeque<CompletableDeferred<Unit>>()
+    @Volatile private var ceiling = initial.coerceIn(1, maximum)
+    @Volatile private var active = 0
+
+    val currentLimit get() = ceiling
+    val inUse get() = active
+
+    suspend fun acquire() {
+        var waiter: CompletableDeferred<Unit>? = null
+        lock.withLock {
+            if (active < ceiling) active++
+            else CompletableDeferred<Unit>().also { waiters.addLast(it); waiter = it }
+        }
+        val queued = waiter ?: return
+        try {
+            queued.await()
+        } catch (cancelled: CancellationException) {
+            val ready = lock.withLock {
+                if (!waiters.remove(queued)) active--
+                grantLocked()
+            }
+            ready.forEach { it.complete(Unit) }
+            throw cancelled
+        }
+    }
+
+    suspend fun release() {
+        val ready = lock.withLock {
+            check(active > 0) { "Released adaptive permit that was not acquired" }
+            active--
+            grantLocked()
+        }
+        ready.forEach { it.complete(Unit) }
+    }
+
+    @Synchronized
+    fun backOff(): Int {
+        ceiling = maxOf(1, (ceiling + 1) / 2)
+        return ceiling
+    }
+
+    private fun grantLocked(): List<CompletableDeferred<Unit>> {
+        val ready = ArrayList<CompletableDeferred<Unit>>()
+        while (active < ceiling && waiters.isNotEmpty()) {
+            val next = waiters.removeFirst()
+            if (!next.isCancelled) {
+                active++
+                ready += next
+            }
+        }
+        return ready
+    }
+}
+
+internal class WorkLimits(
+    val config: DownloadLimits = DownloadLimits(),
+    private val adaptiveFile: File? = null,
+) {
+    private val adaptiveLock = Any()
+    private val adaptiveState = runCatching {
+        adaptiveFile?.takeIf { it.isFile }?.let { JSONObject(it.readText(Charsets.UTF_8)) }
+            ?.optJSONObject("limits") ?: JSONObject()
+    }.getOrDefault(JSONObject())
+
+    private fun learnedLimit(key: String) = synchronized(adaptiveLock) {
+        adaptiveState.optInt(key, config.perHost).coerceIn(1, config.perHost)
+    }
+
+    private fun saveLimit(key: String, limit: Int) = synchronized(adaptiveLock) {
+        adaptiveState.put(key, limit)
+        adaptiveFile?.let { file -> runCatching {
+            file.absoluteFile.parentFile?.mkdirs()
+            file.writeUtf8Safely { writer ->
+                JSONObject().put("version", 1).put("limits", adaptiveState).write(writer)
+            }
+        }.onFailure { AppLogger.warn("HTTP", "Não consegui salvar os limites aprendidos (${it.javaClass.simpleName})") } }
+    }
+
+    private class Host(val slots: AdaptiveSemaphore) {
         val until = AtomicLong()
         val single = Semaphore(1)
         val slowUntil = AtomicLong()
+        val lastBackOff = AtomicLong()
     }
     private val hosts = ConcurrentHashMap<String, Host>()
-    private fun host(name: String) = hosts.computeIfAbsent(name) { Host(Semaphore(config.perHost)) }
+    private fun host(name: String) = hosts.computeIfAbsent(name) {
+        Host(AdaptiveSemaphore(learnedLimit("host:$name"), config.perHost))
+    }
     private val network = Semaphore(config.pages)
+    val jobs = SourceJobs(config)
     val conversion = Semaphore(config.conversions)
     val packing = Semaphore(minOf(config.jobs, Runtime.getRuntime().availableProcessors(), 2))
     val readyBytes = AtomicLong()
@@ -50,11 +152,27 @@ internal class WorkLimits(val config: DownloadLimits = DownloadLimits()) {
     val limited = AtomicInteger()
 
     fun throttle(name: String, header: String?, source: String? = null) {
-        val until = System.currentTimeMillis() + retryMillis(header)
+        val now = System.currentTimeMillis()
+        val until = now + retryMillis(header)
         for (key in setOfNotNull(name, source)) {
             val gate = host(key)
             gate.until.updateAndGet { maxOf(it, until) }
             gate.slowUntil.updateAndGet { maxOf(it, until + 60000) }
+            var shouldBackOff = false
+            while (true) {
+                val last = gate.lastBackOff.get()
+                if (now - last < 60000) break
+                if (gate.lastBackOff.compareAndSet(last, now)) {
+                    shouldBackOff = true
+                    break
+                }
+            }
+            if (shouldBackOff) {
+                val previous = gate.slots.currentLimit
+                val learned = gate.slots.backOff()
+                saveLimit("host:$key", learned)
+                if (learned < previous) AppLogger.warn("HTTP", "429 em $key; concorrência reduzida para $learned")
+            }
         }
         limited.incrementAndGet()
     }
@@ -68,17 +186,26 @@ internal class WorkLimits(val config: DownloadLimits = DownloadLimits()) {
             if (wait > 0) { delay(wait); continue }
             // Deterministic order for the host and the source, even across different CDNs.
             val slow = gates.filter { it.slowUntil.get() > now }
-            val permits = slow.map { it.single } + gates.map { it.slots } + network
-            var held = 0
+            val heldSingle = ArrayList<Host>()
+            val heldSlots = ArrayList<Host>()
+            var heldNetwork = false
             try {
-                for (permit in permits) {
-                    permit.acquire()
-                    held++
+                for (gate in slow) {
+                    gate.single.acquire()
+                    heldSingle += gate
                 }
+                for (gate in gates) {
+                    gate.slots.acquire()
+                    heldSlots += gate
+                }
+                network.acquire()
+                heldNetwork = true
                 val time = System.currentTimeMillis()
                 if (gates.all { it.until.get() <= time && (it in slow || it.slowUntil.get() <= time) }) return block()
             } finally {
-                while (held > 0) permits[--held].release()
+                if (heldNetwork) network.release()
+                heldSlots.asReversed().forEach { it.slots.release() }
+                heldSingle.asReversed().forEach { it.single.release() }
             }
         }
     }
@@ -98,8 +225,16 @@ internal class WorkLimits(val config: DownloadLimits = DownloadLimits()) {
 
     fun status(): String {
         val remaining = ((hosts.values.maxOfOrNull { it.until.get() } ?: 0) - System.currentTimeMillis()).coerceAtLeast(0)
-        return "Obras ${config.jobs} · capítulos/obra ${config.chapters} · rede ${config.pages - network.availablePermits}/${config.pages} · por host ${config.perHost} · conversões ${config.conversions}\n" +
-            "Prontos ${readyCount.get()} · ${readyBytes.get() / MIB} MiB · 429 das fontes ${limited.get()} · pausa máxima ${(remaining + 999) / 1000}s"
+        val learned = synchronized(adaptiveLock) {
+            adaptiveState.keys().asSequence()
+                .filter { adaptiveState.optInt(it, config.perHost) < config.perHost }
+                .map { "$it=${adaptiveState.optInt(it)}" }.toList()
+        }
+        val learnedText = learned.takeIf { it.isNotEmpty() }?.joinToString(", ")
+            ?.let { "\nLimites aprendidos: $it" }.orEmpty()
+        return "Obras ${jobs.active}/${config.jobs} · até ${config.jobsPerSource} por fonte · capítulos/obra ${config.chapters}\n" +
+            "Rede ${config.pages - network.availablePermits}/${config.pages} · até ${config.perHost} por fonte e servidor · conversões ${config.conversions}\n" +
+            "Prontos ${readyCount.get()} · ${readyBytes.get() / MIB} MiB · 429 das fontes ${limited.get()} · pausa máxima ${(remaining + 999) / 1000}s" + learnedText
     }
 }
 
@@ -140,4 +275,6 @@ internal class ChapterProgress(val title: String) {
 }
 
 internal data class DeliveryTarget(val chat: Long, val thread: Int, val replay: Boolean = false)
-internal typealias DeliverChapter = suspend (IndexedChapter, File) -> Boolean
+internal data class ReadyChapter(val item: IndexedChapter, val file: File)
+/** Return the length of the confirmed prefix. An uncertain result throws and stops the topic. */
+internal class DeliveryBatch(val width: Int, val send: suspend (List<ReadyChapter>) -> Int)

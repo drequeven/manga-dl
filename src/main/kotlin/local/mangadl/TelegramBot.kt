@@ -41,6 +41,8 @@ class TelegramBot internal constructor(
     private val client: OkHttpClient,
     private val rate: TelegramRate = TelegramRate(File(dataDir, "rate.json")),
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    pcOutput: File? = dm.rootDownloadsDir,
+    pcFolder: File? = null,
 ) {
     constructor(context: CliMangaLoaderContext, dm: DownloadManager, token: String) : this(
         context, dm, token, File("telegram-data").apply { mkdirs() },
@@ -50,7 +52,11 @@ class TelegramBot internal constructor(
             .retryOnConnectionFailure(false)
             .followRedirects(false)
             .readTimeout(90, TimeUnit.SECONDS)
-            .build()
+            .build(),
+        pcOutput = comboPath("MANGA_DL_PC_DIR") ?: dm.rootDownloadsDir.takeIf {
+            System.getProperty("os.name").startsWith("Windows")
+        },
+        pcFolder = comboPath("MANGA_DL_PC_QUEUE")
     )
     private val base = "https://api.telegram.org/bot$token"
     private val stateFile = File(dataDir, "state.json")
@@ -130,20 +136,18 @@ class TelegramBot internal constructor(
 
     // ---------------------------------------------------------------- API
 
+    private val bundleSize = minOf(limit("TG_BUNDLE_CHAPTERS", 3, 12), context.downloadLimits.config.ahead)
     private val delivery = Delivery(state, ::saveState, rate, ::callUpload)
+    private val combos = TopicCombos(state, scope,
+        pcOutput?.let { ComboArchive(it, TelegramFiles(token, client, rate)) },
+        pcFolder?.let { ComboQueue(it, token) }, ::saveState, ::call,
+        { chat, thread, text -> send(chat, thread, text) }, ::edit)
     private val activeTopics = ConcurrentHashMap.newKeySet<Pair<Long, Int>>()
-    private val preparing = Semaphore(limit("JOB_PARALLEL", 2, 4))
+    private val preparing = SourceJobs(context.downloadLimits.config)
 
     private fun executeRequest(req: Request): JSONObject {
         return try {
-            client.newCall(req).execute().use { resp ->
-                val body = resp.body.string()
-                val result = runCatching { JSONObject(body) }.getOrElse {
-                    JSONObject().put("ok", false).put("description", "HTTP ${resp.code}")
-                }
-                if (!resp.isSuccessful) result.put("ok", false).put("error_code", resp.code)
-                result
-            }
+            client.newCall(req).execute().use { it.telegramResult() }
         } catch (e: Exception) {
             JSONObject().put("ok", false).put("description", "Erro de rede (${e.javaClass.simpleName})")
         }
@@ -235,12 +239,27 @@ class TelegramBot internal constructor(
 
     fun stop() { running.set(false); AppLogger.info("TG", "Bot parado") }
 
+    internal fun indexSaved(confirm: Boolean): Int {
+        check(!running.get() && stateFile.isFile) { "É necessário o estado do bot parado." }
+        loadState(System.getenv("MANGA_DL_OWNER_ID"))
+        val owner = state.getLong("uid")
+        val chat = state.getLong("chat")
+        check(owner > 0 && chat < 0 && state.optLong("owner", owner) == owner)
+        val visible = snapshotTopics("t:").filter {
+            it.optLong("chat") == chat && !ehOculto(it.optJSONObject("manga") ?: it)
+        }
+        return combos.index(visible, confirm)
+    }
+
     fun start() {
         if (running.get()) return
         loadState(System.getenv("MANGA_DL_OWNER_ID"))
         if (running.getAndSet(true)) return
         AppLogger.info("TG", "Bot iniciado")
         resumeDeliveries()
+        for (top in snapshotTopics("t:")) {
+            if (top.has("pcRequest") && !ehOculto(top.optJSONObject("manga") ?: top)) combos.resume(top)
+        }
         scope.launch { pollLoop() }
     }
 
@@ -291,15 +310,17 @@ class TelegramBot internal constructor(
         val text = msg.optString("text").trim()
         val replyTo = msg.optJSONObject("reply_to_message")
 
+        val replyId = replyTo?.optInt("message_id") ?: 0
+        val reply = synchronized(state) {
+            state.optJSONObject("msgs")?.optJSONObject(replyId.toString())?.takeIf {
+                replyId > 0 && it.optLong("chat") == chatId && it.optInt("thread") == (threadId ?: 0)
+            }
+        }
+        val searchReply = replyId.takeIf { reply?.optString("kind") == "search" }
         if (type == "private") {
             if (msg.optJSONObject("document") != null) { handleDocument(chatId, threadId, msg); return }
             if (text.isBlank()) return
-            val alvo = replyTo?.optInt("message_id", 0)?.takeIf { it > 0 }?.let { mid -> state.optJSONObject("msgs")?.optJSONObject(mid.toString()) }
-            if (!text.startsWith("/") && !text.startsWith("!") && alvo != null) {
-                chatMutex(chatId).withLock { handleReply(chatId, null, alvo, text) }
-                return
-            }
-            chatMutex(chatId).withLock { handleText(chatId, threadId, text, chat) }
+            chatMutex(chatId).withLock { handleText(chatId, threadId, text, chat, searchReply) }
             return
         }
         synchronized(state) {
@@ -310,16 +331,15 @@ class TelegramBot internal constructor(
         }
         if (msg.optJSONObject("document") != null) { handleDocument(chatId, threadId, msg); return }
         if (text.isBlank()) return
-        val alvo = replyTo?.optInt("message_id", 0)?.takeIf { it > 0 }?.let { mid -> state.optJSONObject("msgs")?.optJSONObject(mid.toString()) }
         chatMutex(chatId).withLock {
-            if (!text.startsWith("/") && !text.startsWith("!") && alvo != null) handleReply(chatId, threadId, alvo, text)
-            else handleText(chatId, threadId, text, chat)
+            handleText(chatId, threadId, text, chat, searchReply, msg.optInt("message_id"))
         }
     }
 
     private val cmdSuffix = Regex("@\\w+$")
 
-    private suspend fun handleText(chatId: Long, threadId: Int?, rawText: String, chat: JSONObject) {
+    private suspend fun handleText(chatId: Long, threadId: Int?, rawText: String, chat: JSONObject,
+                                   searchReply: Int? = null, messageId: Int = 0) {
         val text = rawText.trim()
         val clean = text.trimStart('/', '!').trim()
         val cmd = clean.substringBefore(' ').replace(cmdSuffix, "").lowercase()
@@ -330,8 +350,15 @@ class TelegramBot internal constructor(
             "obras", "lista", "list" -> send(chatId, threadId, obrasText())
             "buscar", "search", "b" -> searchFlow(chatId, threadId, rest)
             "baixar", "download", "d" -> {
-                val n = rest.trim().substringBefore(' ').toIntOrNull()
-                if (n != null) downloadFlow(chatId, threadId, n, rest.substringAfter(' ', "").trim())
+                val n = rest.substringBefore(' ').toIntOrNull()
+                val top = threadId?.takeIf { it > 0 }?.let { topicByThread(chatId, it) }
+                if (searchReply != null && n != null) {
+                    downloadFlow(chatId, threadId, n, rest.substringAfter(' ', "").trim(), searchReply)
+                } else if (cmd == "baixar" && top != null && searchReply == null) {
+                    if (top.optLong("chat") != chatId || ehOculto(top.optJSONObject("manga") ?: top))
+                        send(chatId, threadId, "Obra indisponível pelo filtro atual.")
+                    else combos.request(top, rest, messageId)
+                } else if (n != null) downloadFlow(chatId, threadId, n, rest.substringAfter(' ', "").trim())
                 else send(chatId, threadId, "Responda uma lista de /buscar com /baixar N [qtd], ou use /atualizar N pras obras de /obras.")
             }
             "atualizar", "novos" -> {
@@ -361,15 +388,19 @@ class TelegramBot internal constructor(
         appendLine("Obras com tópico: $n")
         appendLine(PageEngine.status())
         appendLine(dm.transferStatus())
-        appendLine("Envios ${delivery.active}/${delivery.parallel} · tópicos ativos ${activeTopics.size}")
+        appendLine("Envios ${delivery.active}/${delivery.parallel} · até $bundleSize cap./CBZ · tópicos ativos ${activeTopics.size}")
+        val pending = synchronized(state) { snapshotTopics("t:").mapNotNull { it.optJSONObject("pcRequest") } }
+        appendLine("Combos: ${pending.size} pendente(s), ${pending.count { it.optBoolean("waiting") }} aguardando o PC")
         appendLine(rate.status())
         val jobs = dm.listJobs()
         val active = (0 until jobs.length()).mapNotNull { jobs.optJSONObject(it) }.filter { it.optString("status") in listOf("downloading", "queued") }
         if (active.isNotEmpty()) {
-            appendLine("Baixando agora:")
-            active.take(8).forEach {
-                appendLine("• ${it.optString("title")} · ${it.optString("message")}")
-                if (it.optInt("inFlight") > 0) appendLine("${it.optString("currentChapter")} · ${it.optInt("currentPage")}/${it.optInt("totalPages")} páginas")
+            val (runningJobs, queuedJobs) = active.partition { it.optString("status") == "downloading" }
+            appendLine("${runningJobs.size} em andamento · ${queuedJobs.size} na fila")
+            (runningJobs + queuedJobs).take(8).forEach {
+                val progress = if (it.optString("status") == "queued") "Na fila" else it.optString("message").take(110)
+                appendLine("• [${it.optString("source")}] ${it.optString("title").take(72)} · $progress")
+                if (it.optInt("inFlight") > 0) appendLine("${it.optString("currentChapter").take(72)} · ${it.optInt("currentPage")}/${it.optInt("totalPages")} páginas")
             }
         } else appendLine("Nada baixando agora.")
     }
@@ -606,38 +637,10 @@ class TelegramBot internal constructor(
                 state.put("res:$mid", res)
                 state.put("lastRes:$chatId", res)
                 val msgs = state.optJSONObject("msgs") ?: JSONObject().also { state.put("msgs", it) }
-                msgs.put(mid.toString(), JSONObject().put("kind", "search").put("chat", chatId).put("thread", threadId ?: threadIdOrGeneral(threadId)))
+                msgs.put(mid.toString(), JSONObject().put("kind", "search").put("chat", chatId).put("thread", threadId ?: 0))
                 saveState()
             }
         }
-    }
-
-    private fun threadIdOrGeneral(t: Int?): Int = 0
-
-    /** Resposta a uma mensagem do bot (lista de busca ou aviso). */
-    private suspend fun handleReply(chatId: Long, threadId: Int?, alvo: JSONObject, text: String) {
-        val clean = text.trimStart('/', '!').trim()
-        val cmd = clean.substringBefore(' ').replace(cmdSuffix, "").lowercase()
-        val rest = clean.substringAfter(' ', "").trim()
-        val kind = alvo.optString("kind")
-        // /baixar N respondendo à lista: N é o índice da lista (1..12).
-        if (kind == "search" && cmd in listOf("baixar", "download", "d")) {
-            val n = rest.substringBefore(' ').toIntOrNull()
-            if (n == null) { downloadFlow(chatId, threadId, 1, rest); return }
-            val groups = alvo.optInt("mid").takeIf { it > 0 }?.let { state.optJSONArray("res:$it") }
-                ?: state.optJSONArray("lastRes:$chatId")
-            if (groups == null || n < 1 || n > groups.length()) { send(chatId, threadId, "Índice $n fora da lista. Use /buscar de novo."); return }
-            val g = groups.optJSONArray(n - 1) ?: return
-            val fonte = Regex("(?i)(?:^|\\s)(?:fonte|source)[:=](\\S+)").find(rest)?.groupValues?.get(1)?.let { nomeFonte(it) }
-            val qtdRest = rest.replace(Regex("(?i)(?:^|\\s)(?:fonte|source)[:=]\\S+"), " ").trim()
-            val chosen = if (fonte != null) (0 until g.length()).mapNotNull { g.optJSONObject(it) }.firstOrNull { it.optString("source").equals(fonte, true) }
-                ?: run { send(chatId, threadId, "Fonte '$fonte' não tem essa obra. Versões: " + (0 until g.length()).mapNotNull { g.optJSONObject(it) }.joinToString(", ") { it.optString("source") }); return }
-            else g.optJSONObject(0) ?: return
-            if (ehOculto(chosen) && modoEfetivo() != "all") { send(chatId, threadId, "Essa obra está oculta pelo filtro atual (/modo)."); return }
-            baixarObra(chatId, threadId, chosen, qtdRest, force = false)
-            return
-        }
-        handleText(chatId, threadId, text, JSONObject())
     }
 
     private fun groupByTitle(items: List<JSONObject>): List<List<JSONObject>> {
@@ -712,9 +715,8 @@ class TelegramBot internal constructor(
 
     // ---------------------------------------------------------------- baixar / enviar
 
-    private suspend fun downloadFlow(chatId: Long, threadId: Int?, n: Int, rest: String, alvo: JSONObject? = null) {
-        val groups: JSONArray? = alvo?.optInt("mid")?.takeIf { it > 0 }?.let { state.optJSONArray("res:$it") }
-            ?: state.optJSONArray("lastRes:$chatId")
+    private suspend fun downloadFlow(chatId: Long, threadId: Int?, n: Int, rest: String, replyId: Int? = null) {
+        val groups = if (replyId != null) state.optJSONArray("res:$replyId") else state.optJSONArray("lastRes:$chatId")
         if (groups == null || n < 1 || n > groups.length()) {
             send(chatId, threadId, "Índice $n inválido. Faça /buscar e responda a lista com /baixar N, ou veja /obras para usar o número da obra.")
             return
@@ -778,7 +780,9 @@ class TelegramBot internal constructor(
                 for (cand in alternativas.values.toList()) {
                     tried++
                     val baseManga = runCatching { dm.mangaFromJson(cand) }.getOrNull() ?: continue
-                    val det = runCatching { preparing.withPermit { context.fetchDetailsWithFallback(baseManga) } }.getOrNull()
+                    val det = runCatching {
+                        preparing.withPermit(baseManga.source.name) { context.fetchDetailsWithFallback(baseManga) }
+                    }.getOrNull()
                     if (det != null && det.chapters.orEmpty().isNotEmpty()) { details = det; break }
                     motivos.add("${cand.optString("source")}: ${if (det == null) "fonte não respondeu" else "sem capítulos"}")
                     AppLogger.warn("TG", "Versão ${cand.optString("source")} falhou para ${cand.optString("title")}; tentando próxima.")
@@ -881,10 +885,16 @@ class TelegramBot internal constructor(
 
     private suspend fun enviarDoJob(top: JSONObject, job: DownloadJob, notify: (String) -> Unit) {
         val target = checkNotNull(job.target)
-        dm.runDelivery(job) { item, file ->
-            val shipment = Shipment(job.id, chapterKey(job.manga.source.name, item), item.chapter.title.orEmpty(),
-                item.chapter.number.toDouble(), target.replay)
-            delivery.send(top, shipment, file)
+        dm.runBatchedDelivery(job, bundleSize) { ready ->
+            val first = ready.first().item
+            val batch = ready.takeWhile { it.item.chapter.volume == first.chapter.volume }
+                .filterIndexed { index, chapter -> chapter.item.orderIndex == first.orderIndex + index }
+                .map { (item, file) ->
+                    val title = item.chapter.title.orEmpty().ifBlank { "Cap. ${item.chapter.number}" }
+                    OutgoingChapter(Shipment(job.id, chapterKey(job.manga.source.name, item), title,
+                        item.chapter.number.toDouble(), target.replay), file)
+                }
+            delivery.sendBatch(top, batch, context.downloadLimits.config.reserve)
         }
         val resumo = buildString {
             appendLine("📦 ${job.manga.title} [${job.manga.source.name}]")
@@ -940,6 +950,10 @@ class TelegramBot internal constructor(
         val num = rest.trim().substringBefore(' ').toIntOrNull()
         if (num == null) { send(chatId, threadId, "Use /apagar N (apaga os arquivos enviados no tópico) ou /apagar N tudo (marca como não enviados)."); return }
         val top = allTopics(chatId).firstOrNull { it.optInt("num") == num } ?: run { send(chatId, threadId, "Obra #$num não encontrada."); return }
+        if (synchronized(state) { top.has("pcRequest") }) {
+            send(chatId, threadId, "Aguarde o combo do PC antes de apagar mensagens.")
+            return
+        }
         val key = chatId to top.getInt("thread")
         if (!activeTopics.add(key)) {
             send(chatId, threadId, "Aguarde o término da entrega antes de apagar mensagens.")
@@ -948,6 +962,7 @@ class TelegramBot internal constructor(
         try {
             val sent = top.optJSONArray("sent") ?: JSONArray()
             val remaining = JSONArray()
+            val results = mutableMapOf<Int, Boolean>()
             var n = 0
             for (i in 0 until sent.length()) {
                 val row = sent.getJSONObject(i)
@@ -956,9 +971,12 @@ class TelegramBot internal constructor(
                 for (j in 0 until ids.length()) {
                     val mid = ids.optInt(j)
                     if (mid <= 0) { deleted = false; continue }
-                    val res = call("deleteMessage", JSONObject().put("chat_id", chatId).put("message_id", mid))
-                    if (res.optBoolean("ok") || res.optString("description").contains("message to delete not found")) n++
-                    else deleted = false
+                    val ok = results.getOrPut(mid) {
+                        val res = call("deleteMessage", JSONObject().put("chat_id", chatId).put("message_id", mid))
+                        (res.optBoolean("ok") || res.optString("description").contains("message to delete not found"))
+                            .also { if (it) n++ }
+                    }
+                    if (ok) synchronized(state) { row.put("removed", true) } else deleted = false
                 }
                 if (!deleted) remaining.put(row)
             }
@@ -982,6 +1000,14 @@ Comandos (no privado ou em qualquer tópico do grupo):
 /buscar nome da obra — procura nas fontes do idioma escolhido (/lang)
 Responda a lista com /baixar N [qtd] — cria um tópico com o nome da obra e baixa
   Ex: /baixar 1 5 (baixa os 5 primeiros capítulos) · /baixar 1 todos
+No tópico da obra, sem responder à busca:
+/baixar · todos os capítulos salvos em um CBZ no PC
+/baixar 20 · próximos 20 ainda não confirmados no PC
+/baixar 30-50 · faixa pelo número do capítulo
+/baixar ultimos 10 · os 10 finais
+/baixar cancelar · retira um pedido à espera do PC
+Capítulos pequenos podem vir juntos. /baixar seleciona só o que você pediu.
+Arquivos antigos sem índice passam pelo seu privado uma vez. Abra /start lá primeiro.
 /obras — lista as obras com tópico e quantos capítulos já foram enviados
 /atualizar N [qtd|todos] — continua pelo número da obra em /obras
 /enviar N [qtd|todos] — baixa de novo e reenvia no tópico
