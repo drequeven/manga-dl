@@ -3,8 +3,8 @@ const assert = require('node:assert/strict');
 const html = require('node:fs').readFileSync('src/main/resources/web/index.html', 'utf8');
 const js = html.split('<script>')[1].split('</script>')[0];
 new Function(js);
-const ChapterPreload = new Function(js.slice(js.indexOf('class ChapterPreload'),
-  js.indexOf('async function requestReaderPages')) + '\nreturn ChapterPreload;')();
+const ChapterPreload = new Function(require('node:fs').readFileSync('src/main/resources/web/preload.js', 'utf8') +
+  '\nreturn ChapterPreload;')();
 const chapters = Array.from({length:7}, (_, i) => ({id:i + 1}));
 const pageList = async c => ({pages:[c.id + '/a', c.id + '/b']});
 const imageResponse = () => new Response(new Uint8Array([1, 2, 3]));

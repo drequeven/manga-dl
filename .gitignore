@@ -31,6 +31,9 @@ futon-backup-cache.json
 *.pfx
 *.jks
 *.keystore
+*.apk
+*.idsig
+*.aab
 *.bk
 *.zip
 *.tar

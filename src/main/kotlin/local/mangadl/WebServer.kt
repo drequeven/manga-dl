@@ -20,8 +20,9 @@ import java.util.zip.ZipFile
 
 class WebServer(
     private val context: CliMangaLoaderContext,
-    private val downloadManager: DownloadManager,
+    downloadManager: DownloadManager? = null,
 ) {
+    private val downloadManager by lazy { downloadManager ?: DownloadManager(context) }
     private val adultSources by lazy {
         context.parsers.sources.filter { it.contentType.name == "HENTAI" ||
             isAdult(JSONObject().put("name", it.name).put("title", it.title)) }.map { it.name }.toSet()
@@ -29,9 +30,9 @@ class WebServer(
 
     private fun HttpExchange.mode() = requestHeaders.getFirst("X-Content-Mode")
         ?: if (requestURI.path == "/api/telegram/image") parseQuery(requestURI.rawQuery)["mode"] ?: "filtered" else "filtered"
-    private fun HttpExchange.hidden(item: JSONObject) = mode() != "all" && (
+    private fun HttpExchange.hidden(item: JSONObject, filter: String = mode()) = filter != "all" && (
         item.optString("source") in adultSources || isAdult(item) ||
-            (mode() == "strict" && !item.optString("contentRating").equals("SAFE", true))
+            (filter == "strict" && !item.optString("contentRating").equals("SAFE", true))
         )
 
     private fun localDirectory(item: JSONObject): File {
@@ -96,12 +97,19 @@ class WebServer(
         Runtime.getRuntime().addShutdownHook(Thread { sync.close() })
     }
 
-    private fun handleTelegram(ex: HttpExchange) {
-        if (!ex.localLibraryRequest()) return sendError(ex, 403, "Acesso local apenas.")
+    fun startMobile() {
+        val mobile = MobileReader(mobilePassword(File("telegram-data"))) { ex -> handleTelegram(ex, true) }
+        mobile.start(8787)
+        forumSync.watch { telegramLibrary.index.refresh() }
+    }
+
+    private fun handleTelegram(ex: HttpExchange, mobile: Boolean = false) {
+        if (!mobile && !ex.localLibraryRequest()) return sendError(ex, 403, "Acesso local apenas.")
         val params = parseQuery(ex.requestURI.rawQuery)
+        val filter = if (mobile) "filtered" else ex.mode()
         try {
             val library = telegramLibrary
-            if (ex.requestURI.path == "/api/telegram/sync") {
+            if (!mobile && ex.requestURI.path == "/api/telegram/sync") {
                 if (ex.requestMethod == "POST" && ex.requestHeaders.getFirst("X-Forum-Sync") == "1") {
                     if (!library.hasRanges) return sendError(ex, 400, "Configure o MTProto e o token do bot.")
                     forumSync.start(params["rebuild"] == "1")
@@ -114,7 +122,7 @@ class WebServer(
             if (ex.requestURI.path == "/api/telegram/library") {
                 val rows = JSONArray()
                 for (c in library.index.list()) {
-                    if (ex.hidden(c.metadata())) continue
+                    if (ex.hidden(c.metadata(), filter)) continue
                     rows.put(JSONObject().put("id", c.id).put("group", c.group).put("title", c.title)
                         .put("source", c.source).put("label", c.label)
                         .put("readable", library.canRead && (library.hasRanges ||
@@ -123,7 +131,7 @@ class WebServer(
                 return sendJson(ex, 200, JSONObject().put("chapters", rows).put("configured", library.canRead)
                     .put("ranges", library.hasRanges).put("revision", revision))
             }
-            val c = library.index.get(params["id"].orEmpty())?.takeUnless { ex.hidden(it.metadata()) }
+            val c = library.index.get(params["id"].orEmpty())?.takeUnless { ex.hidden(it.metadata(), filter) }
                 ?: return sendError(ex, 404, "Capítulo indisponível.")
             if (!library.canRead) return sendError(ex, 503, "Defina TELEGRAM_BOT_TOKEN_FILE no PC.")
             readerSlots.acquire()
@@ -131,14 +139,14 @@ class WebServer(
                 if (ex.requestURI.path == "/api/telegram/pages" && library.hasRanges && params.containsKey("ahead")) {
                     val following = params.getValue("ahead").split(',', limit = 5).take(4)
                         .mapNotNull { library.index.get(it) }
-                        .filter { it.group == c.group && it.chat == c.chat && !ex.hidden(it.metadata()) }
+                        .filter { it.group == c.group && it.chat == c.chat && !ex.hidden(it.metadata(), filter) }
                     library.prime(c, following)
                 }
                 val archive = library.archive(c)
                 when (ex.requestURI.path) {
                     "/api/telegram/pages" -> {
                         val pages = JSONArray()
-                        val mode = ex.mode().takeIf { it == "all" || it == "strict" } ?: "filtered"
+                        val mode = filter.takeIf { it == "all" || it == "strict" } ?: "filtered"
                         repeat(archive.count) { pages.put("/api/telegram/image?id=${c.id}&page=$it&mode=$mode") }
                         sendJson(ex, 200, JSONObject().put("pages", pages).put("sourceType", "telegram"))
                     }
@@ -178,17 +186,18 @@ class WebServer(
             return
         }
         val path = ex.requestURI.path
-        if (path != "/" && path != "/index.html") {
+        if (path !in setOf("/", "/index.html", "/preload.js")) {
             sendText(ex, 404, "Not Found")
             return
         }
-        val stream = javaClass.classLoader.getResourceAsStream("web/index.html")
+        val script = path == "/preload.js"
+        val stream = javaClass.classLoader.getResourceAsStream(if (script) "web/preload.js" else "web/index.html")
         if (stream == null) {
             sendText(ex, 500, "web/index.html not found in resources")
             return
         }
         val bytes = stream.use { it.readBytes() }
-        ex.responseHeaders.set("Content-Type", "text/html; charset=utf-8")
+        ex.responseHeaders.set("Content-Type", if (script) "text/javascript; charset=utf-8" else "text/html; charset=utf-8")
         ex.sendResponseHeaders(200, bytes.size.toLong())
         ex.responseBody.use { it.write(bytes) }
     }

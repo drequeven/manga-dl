@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#13121b">
+<title>Minha biblioteca · Manga DL</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--ink:#f6f4ff;--secondary:#bbb8cc;--line:#343141;--accent:#cdbeff;--panel:#211f2d}
+body{margin:0;background:#13121b;color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+button,input,select{font:inherit;color:inherit;border:1px solid var(--line);border-radius:12px;background:var(--panel);min-height:46px;padding:9px 13px;max-width:100%}
+button{cursor:pointer;touch-action:manipulation}
+button:active{background:#413958}button:disabled{opacity:.4}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--accent)}
+[hidden]{display:none!important}
+main{max-width:700px;margin:auto;padding:calc(env(safe-area-inset-top) + 20px) 18px calc(env(safe-area-inset-bottom) + 44px)}
+header,.bar,.row{display:flex;align-items:center;gap:10px}
+header{justify-content:space-between}
+.brand{font-weight:850;letter-spacing:.14em;font-size:13px;display:flex;align-items:center;gap:10px}
+.brand svg{width:32px;height:32px;color:var(--accent)}
+h1{font-size:clamp(26px,7vw,36px);line-height:1.14;letter-spacing:-.045em;overflow-wrap:anywhere;margin:30px 0 14px}
+small,#status,#count{font-size:14px;color:var(--secondary)}
+#query{width:100%;min-height:50px;padding-inline:16px}
+#resume{display:block;width:100%;margin:18px 0 22px;text-align:left;padding:17px 18px;background:#322951;border-color:#554579}
+#resume small{color:var(--accent);font-weight:700}
+#resume strong{display:block;font-size:19px;margin:6px 0;overflow-wrap:anywhere}
+.row{width:100%;border:0;border-bottom:1px solid var(--line);background:none;border-radius:0;text-align:left;min-height:74px;padding:13px 2px;justify-content:space-between}
+.row strong{overflow-wrap:anywhere;font-weight:600;display:block}
+.row .arrow{flex-shrink:0;color:var(--accent);font-size:22px}
+#book select{width:100%;margin:14px 0}
+#reader{background:#09090e;position:fixed;inset:0;display:flex;flex-direction:column}
+.bar{background:#181721;padding:9px 10px;justify-content:space-between}
+.bar:first-child{padding-top:calc(env(safe-area-inset-top) + 9px)}
+#chapter{flex:1;min-width:0}
+#pages{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
+#pages img{display:block;width:100%;height:auto;max-width:980px;margin:auto;min-height:50vh;object-fit:contain}
+#pages img.loaded{min-height:0}
+#pages.single img{height:100%;min-height:0}
+#pages p{text-align:center;padding:24px}
+footer{background:#181721;padding-bottom:env(safe-area-inset-bottom)}
+footer .bar{padding-top:6px!important}
+footer small{display:block;text-align:center;padding:0 6px 7px}
+footer label{font-size:14px;display:flex;align-items:center;gap:6px;justify-content:center;padding:8px}
+input[type=checkbox]{min-height:0;width:20px;height:20px;accent-color:var(--accent)}
+#position{text-align:center;font-size:14px;font-variant-numeric:tabular-nums}
+#forward{color:#241743;background:var(--accent);font-weight:700}
+#reader:fullscreen{height:100dvh}
+@media(max-width:370px){.bar{gap:5px;padding-inline:6px}button,select{padding-inline:8px}}
+</style>
+</head>
+<body>
+<main id="home">
+<header><div class="brand"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true"><path d="M3 5q6-2 13 3 7-5 13-3v21q-6-2-13 2-7-4-13-2zM16 8v20M7 11l5 1m-5 4 5 1m8-5 5-1m-5 6 5-1"/></svg>MANGA DL</div><button id="reload">Atualizar</button></header>
+<section id="library">
+<h1>Minha biblioteca</h1>
+<button id="resume" hidden></button>
+<input id="query" type="search" placeholder="Buscar título ou fonte" aria-label="Buscar título ou fonte">
+<p id="status" role="status">Carregando biblioteca…</p>
+<div id="books"></div>
+</section>
+<section id="book" hidden>
+<p><button id="back">‹ Biblioteca</button></p>
+<h1 id="title"></h1>
+<div id="count"></div>
+<select id="order" aria-label="Ordem dos capítulos"><option value="asc">Do primeiro ao último</option><option value="desc">Do último ao primeiro</option></select>
+<div id="chapters"></div>
+</section>
+</main>
+<section id="reader" hidden aria-label="Leitor">
+<div class="bar"><button id="close" aria-label="Voltar aos capítulos">‹ Voltar</button><select id="chapter" aria-label="Capítulo"></select><button id="mode">Página</button></div>
+<div id="pages"></div>
+<footer>
+<div class="bar"><button id="previous">Anterior</button><span id="position"></span><button id="forward">Próximo</button></div>
+<label><input type="checkbox" id="ahead">Preparar próximos 4 capítulos</label>
+<small id="progress"></small>
+</footer>
+</section>
+<script src="/preload.js"></script>
+<script src="/mobile.js"></script>
+</body>
+</html>

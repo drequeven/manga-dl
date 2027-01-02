@@ -69,6 +69,15 @@ fun main(args: Array<String>) {
     }
 
     val context = CliMangaLoaderContext()
+    if ("--mobile" in args) {
+        telegramToken()
+        WebServer(context).startMobile()
+        println("Leitor móvel em http://127.0.0.1:8787/ · usuário leitor")
+        println("Senha em telegram-data/mobile-password.txt · use HTTPS para acessar de outro dispositivo.")
+        println("Pressione Ctrl+C para encerrar.")
+        Thread.currentThread().join()
+        return
+    }
     val downloadManager = DownloadManager(context)
     AppLogger.info("PAGES", PageEngine.status())
     val telegramToken = System.getenv("TELEGRAM_BOT_TOKEN")?.trim().orEmpty()

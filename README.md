@@ -9,6 +9,8 @@
 | Quero… | Por onde começar |
 |---|---|
 | Ler e guardar arquivos no PC | Abra o catálogo local. Cada capítulo de mangá vira um `.cbz`, um ZIP de imagens em ordem. |
+| Ler pelo Android com o PC desligado | Instale o [aplicativo Android experimental](android/README.md). |
+| Ler no navegador do celular com o PC ligado | Use o [leitor móvel privado](#leitor-móvel-privado). |
 | Recuperar favoritos e histórico | Importe o ZIP do Futon em **Meu Backup** ou envie o arquivo no privado do bot. |
 | Organizar o Telegram por obra | No grupo com tópicos, faça uma busca e peça um capítulo com `/baixar 1 1`. |
 | Ler novels ou montar um e-book | Abra **Novels**, escolha o idioma e a fonte e selecione os capítulos para o `.epub`. |
@@ -47,6 +49,17 @@ O catálogo tenta abrir [127.0.0.1:8080](http://127.0.0.1:8080). Se a porta esti
 **Terminal interativo** · Para buscar em uma fonte e baixar CBZ sem abrir o catálogo nem o bot, use `.\build\install\manga-dl\bin\manga-dl.bat --cli` no Windows ou `./build/install/manga-dl/bin/manga-dl --cli` no Linux/macOS. Escolha idioma, fonte, título e posições como `1,3,5-8`. `todos` ou Enter na seleção de capítulos baixa a lista inteira.
 
 ## Catálogo e leitor
+
+### Leitor móvel privado
+
+O celular precisa apenas do navegador. No computador, mantenha o histórico e o token do mesmo bot configurados e use o [MTProto](MTProto.md) para os capítulos recuperados do grupo.
+
+1. No Windows, abra `iniciar-mobile.bat`. No Linux, execute `./build/install/manga-dl/bin/manga-dl --mobile` com `TELEGRAM_BOT_TOKEN_FILE` definido. O serviço de leitura escuta somente em `127.0.0.1:8787`. Não inicia o bot de comandos. Para testar no PC, abra `http://127.0.0.1:8787/`.
+2. Para acessar de outro aparelho, use um proxy HTTPS privado apontado para essa porta. Para um teste temporário com [Cloudflare Quick Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/trycloudflare/), abra `conectar-mobile.bat` no PC com `cloudflared` instalado. Confirme se aceita criar uma URL pública temporária intermediada pela Cloudflare. O conteúdo exige senha. Abra o endereço HTTPS terminado em `trycloudflare.com` no celular. Não encaminhe a porta 8080 do catálogo administrativo.
+3. Use o login `leitor` e a senha gerada em `telegram-data/mobile-password.txt`. Proteja esse arquivo. Quem tiver a senha e o endereço pode ler a biblioteca inteira disponível pelo filtro padrão. Para trocar a senha, pare o leitor, remova apenas esse arquivo e inicie novamente. A senha é compartilhada entre os leitores. Para acesso individual em produção, coloque autenticação por usuário no proxy HTTPS.
+4. Mantenha o computador e o serviço ligados durante a leitura. Encerre primeiro o túnel e depois o leitor com Ctrl+C. O endereço temporário pode mudar na próxima execução.
+
+Use **Página** para avançar tocando nas laterais da imagem ou **Rolagem** para ler verticalmente. A última página fica salva no navegador para aquele endereço. Um novo endereço temporário não recupera esse progresso. O pré-carregamento móvel prepara até quatro capítulos com cache de 48 MiB. Ele começa desligado quando o navegador informa economia de dados. Desmarque a opção no rodapé para poupar dados. O leitor móvel não oferece alterações na fila, sincronização manual, logs, tokens ou WebDAV.
 
 ### Pré-carregamento de capítulos
 

@@ -1,0 +1,4 @@
+Manga DL uses TDLib (Telegram, Boost Software License 1.0) via native binaries from
+tdl-coroutines-android 20.0.0 (Georgii Ippolitov, Apache License 2.0).
+https://github.com/tdlib/td
+https://github.com/g000sha256/tdl-coroutines

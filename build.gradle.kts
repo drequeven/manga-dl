@@ -90,7 +90,7 @@ tasks.named<Test>("test") {
 }
 
 distributions.named("main") {
-    contents { from("iniciar-receptor.bat", "iniciar-catalogo.bat", "README.md", "MTProto.md", "INDEX.md", "SKYLOCKER.md") }
+    contents { from("iniciar-receptor.bat", "iniciar-catalogo.bat", "iniciar-mobile.bat", "conectar-mobile.bat", "README.md", "MTProto.md", "INDEX.md", "SKYLOCKER.md") }
 }
 
 // Shareable distribution and separate opt-in private migration snapshot.
