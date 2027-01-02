@@ -13,6 +13,18 @@ public class JsonClient {
     public static long started;
     public static void prepare(Activity context) {
         dir = context.getFilesDir();
+        context.getSharedPreferences("reader",0).edit().putBoolean("updates",false).apply();
+        try (java.util.zip.ZipInputStream zip=new java.util.zip.ZipInputStream(context.getAssets().open("fixture.cbz"))) {
+            while (zip.getNextEntry()!=null) {
+                android.graphics.Bitmap b=android.graphics.BitmapFactory.decodeStream(zip);
+                if (b==null) continue;
+                try (OutputStream file=new FileOutputStream(new File(dir,"photo"))) {
+                    android.graphics.Bitmap.createScaledBitmap(b,200,300,true)
+                        .compress(android.graphics.Bitmap.CompressFormat.JPEG,82,file);
+                }
+                break;
+            }
+        } catch (Exception e) { throw new AssertionError(e); }
         try (InputStream in = context.getAssets().open("fixture.cbz");
              OutputStream a = new FileOutputStream(new File(dir,"1"));
              OutputStream b = new FileOutputStream(new File(dir,"2"))) {
@@ -40,6 +52,12 @@ public class JsonClient {
                 case "loadChats": r.put("@type","error").put("code",404); break;
                 case "getChats": r.put("chat_ids",new JSONArray("[-123,-456]")); break;
                 case "getMessageLocally": r.put("@type","error").put("code",404); break;
+                case "searchChatMessages":
+                    JSONObject contentPhoto=new JSONObject("{'@type':'messagePhoto',photo:{sizes:[{width:200,height:300,photo:{id:777}}]}}");
+                    contentPhoto.put("caption",new JSONObject().put("text","#MangaDLCapa\nAurora"));
+                    r.put("messages",new JSONArray().put(new JSONObject("{id:999,topic_id:{forum_topic_id:41}}")
+                        .put("content",contentPhoto)));
+                    break;
                 case "getForumTopics":
                     if (q.getLong("chat_id")==-456) { r.put("@type","error").put("code",400); break; }
                     r.put("topics",new JSONArray("[{info:{name:'Aurora',forum_topic_id:41}},{info:{name:'Brisa',forum_topic_id:42}},{info:{name:'Cidade Lunar',forum_topic_id:43}},{info:{name:'O último trem',forum_topic_id:44}}]"));
@@ -94,7 +112,7 @@ public class JsonClient {
                 case "downloadFile":
                     android.util.Log.i("ReaderFixture","file="+q.getInt("file_id")+" priority="+q.getInt("priority"));
                     r.put("local",new JSONObject().put("is_downloading_completed",true)
-                        .put("path",new File(dir,String.valueOf(q.getInt("file_id")%10)).getPath())); break;
+                        .put("path",new File(dir,q.getInt("file_id")==777?"photo":String.valueOf(q.getInt("file_id")%10)).getPath())); break;
                 default: throw new AssertionError(text);
             }
             queue.add(r.put("@extra",q.optInt("@extra")).toString());

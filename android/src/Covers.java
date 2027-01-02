@@ -12,6 +12,8 @@ import java.util.zip.*;
 final class Covers {
     private final File directory;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final ExecutorService remote = Executors.newSingleThreadExecutor();
+    private final Set<String> queued = ConcurrentHashMap.newKeySet();
     private final LruCache<String,Bitmap> recent = new LruCache<>(24);
 
     Covers(Context context) {
@@ -22,6 +24,33 @@ final class Covers {
         return new File(directory,key.replace('/','_')+".jpg");
     }
     boolean exists(String key) { return file(key).isFile(); }
+
+    void fromTelegram(Main page,ImageView view,String key,long msg,int id) {
+        String pref="cover:"+key;
+        if (page.prefs.getLong(pref,0)==msg && exists(key)) return;
+        if (!queued.add(key)) return;
+        int token=page.generation;
+        remote.submit(()->{
+            try {
+                if (token!=page.generation) return;
+                org.json.JSONObject local=page.tg.call("downloadFile","file_id",id,"priority",3,"synchronous",true)
+                    .getJSONObject("local");
+                if (!local.optBoolean("is_downloading_completed")) return;
+                File downloaded=new File(local.getString("path"));
+                if (downloaded.length()>2*1024*1024) return;
+                Bitmap art=BitmapFactory.decodeFile(downloaded.getPath());
+                if (art==null || token!=page.generation) return;
+                io.submit(()->{
+                    if (token!=page.generation) return;
+                    if (save(key,art,true)) {
+                        page.prefs.edit().putLong(pref,msg).apply();
+                        page.ui(token,()->{ if (key.equals(view.getTag())) bind(view,key); });
+                    }
+                }).get();
+            } catch(Exception ignored) { /* Keep the previous preview on network errors. */ }
+            finally { queued.remove(key); }
+        });
+    }
 
     void bind(ImageView view, String key) {
         view.setTag(key);
@@ -63,15 +92,20 @@ final class Covers {
     }
 
     private boolean save(String key,Bitmap image) {
-        if (image == null || file(key).exists()) return false;
+        return save(key,image,false);
+    }
+    private boolean save(String key,Bitmap image,boolean replace) {
+        if (image == null || (!replace && file(key).exists())) return false;
         float scale = Math.min(1f,320f/Math.max(image.getWidth(),image.getHeight()));
         Bitmap small = Bitmap.createScaledBitmap(image,Math.max(1,Math.round(image.getWidth()*scale)),
             Math.max(1,Math.round(image.getHeight()*scale)),true);
         directory.mkdirs();
         File target = file(key);
-        try (OutputStream out = new FileOutputStream(target)) {
+        File temp = new File(directory,"pending.tmp");
+        try (OutputStream out = new FileOutputStream(temp)) {
             if (!small.compress(Bitmap.CompressFormat.JPEG,80,out)) throw new IOException();
-        } catch (IOException ignored) { target.delete(); return false; }
+        } catch (IOException ignored) { temp.delete(); return false; }
+        if (!temp.renameTo(target)) { temp.delete(); return false; }
         recent.put(key,small);
         File[] all = directory.listFiles();
         if (all != null) {
@@ -100,5 +134,5 @@ final class Covers {
             done.run();
         });
     }
-    void close() { io.shutdown(); }
+    void close() { remote.shutdownNow(); io.shutdown(); }
 }

@@ -16,6 +16,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -349,6 +350,20 @@ class TelegramBot internal constructor(
             "start", "ajuda", "help" -> send(chatId, threadId, HELP)
             "status" -> send(chatId, threadId, statusText())
             "obras", "lista", "list" -> send(chatId, threadId, obrasText())
+            "capas" -> {
+                val number = rest.trim().toIntOrNull()
+                if (number == null && rest.trim() != "pendentes") {
+                    send(chatId, threadId, "Use /capas N ou /capas pendentes para publicar as capas ausentes.")
+                    return
+                }
+                val selected = allTopics(chatId).filter {
+                    (number == null || it.optInt("num") == number) && !ehOculto(it.optJSONObject("manga") ?: it)
+                }
+                scope.launch {
+                    val count = selected.count { publishCover(it) }
+                    send(chatId, threadId, "Capas publicadas: $count. Tópicos consultados: ${selected.size}.")
+                }
+            }
             "buscar", "search", "b" -> searchFlow(chatId, threadId, rest)
             "baixar", "download", "d" -> {
                 val n = rest.substringBefore(' ').toIntOrNull()
@@ -680,6 +695,38 @@ class TelegramBot internal constructor(
 
     private fun allTopics(chatId: Long) = snapshotTopics("t:$chatId:").sortedBy { it.optInt("num", 0) }
 
+    private val coverQueue = Mutex()
+
+    private suspend fun publishCover(top: JSONObject): Boolean = coverQueue.withLock {
+        val chat = top.optLong("chat")
+        val thread = top.optInt("thread")
+        if (chat == 0L || thread <= 0 || top.optInt("coverMessageId") > 0) return@withLock false
+        val manga = top.optJSONObject("manga") ?: return@withLock false
+        val url = manga.optString("coverUrl").toHttpUrlOrNull() ?: return@withLock false
+        if (url.username.isNotEmpty() || url.password.isNotEmpty()) return@withLock false
+        // Telegram fetches the public cover. Do not forward source cookies or bot credentials.
+        val result = try {
+            call("sendPhoto", JSONObject().put("chat_id", chat).put("message_thread_id", thread)
+                .put("photo", url.toString()).put("disable_notification", true)
+                .put("caption", "#MangaDLCapa\n" + top.optString("title").take(240)))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            AppLogger.warn("TG", "Falha ao enviar capa da obra #${top.optInt("num")}.")
+            return@withLock false
+        }
+        val id = result.optJSONObject("result")?.optInt("message_id") ?: 0
+        if (!result.optBoolean("ok") || id <= 0) {
+            AppLogger.warn("TG", "Capa indisponível para a obra #${top.optInt("num")}.")
+            return@withLock false
+        }
+        synchronized(state) {
+            top.put("coverMessageId",id)
+            saveState()
+        }
+        true
+    }
+
     private fun nextNum(chatId: Long): Int = (allTopics(chatId).maxOfOrNull { it.optInt("num", 0) } ?: 0) + 1
 
     private fun criarTopico(chatId: Long, item: JSONObject): Pair<Int, String?> {
@@ -824,9 +871,12 @@ class TelegramBot internal constructor(
                 // Atualiza a versão que ficou valendo (assim /enviar e /atualizar usam a que funciona).
                 synchronized(state) {
                     if (!top.has("origin")) top.put("origin", mangaKeyOf(item))
+                    val cover = details.largeCoverUrl.orEmpty().ifBlank { details.coverUrl.orEmpty() }
+                    if (cover.isNotBlank()) itemFinal.put("coverUrl",cover)
                     top.put("manga", itemFinal).put("key", mangaKeyOf(itemFinal)).put("source", itemFinal.optString("source"))
                     saveState()
                 }
+                publishCover(top)
                 val all = details.chapters.orEmpty()
                 if (all.isEmpty()) { notify("Nenhum capítulo encontrado nessa fonte."); return@launch }
                 val indexed = all.mapIndexed { idx, ch -> IndexedChapter(idx, ch) }
@@ -1010,6 +1060,7 @@ No tópico da obra, sem responder à busca:
 Capítulos pequenos podem vir juntos. /baixar seleciona só o que você pediu.
 Arquivos antigos sem índice passam pelo seu privado uma vez. Abra /start lá primeiro.
 /obras — lista as obras com tópico e quantos capítulos já foram enviados
+/capas N ou /capas pendentes — publica fotos das capas ausentes nos tópicos
 /atualizar N [qtd|todos] — continua pelo número da obra em /obras
 /enviar N [qtd|todos] — baixa de novo e reenvia no tópico
 /apagar N [tudo] — apaga os arquivos enviados no tópico

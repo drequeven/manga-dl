@@ -134,6 +134,8 @@ Envie **uma linha de cada vez**. Troque o título e os números pelos que aparec
 
 Aguarde a busca terminar antes de usar `/baixar`. O primeiro pedido cria o tópico e envia um capítulo. Confira em `/obras` qual número usar para pedir os próximos três. A atualização depende de comando. O agendamento do MUSE só cuida da disponibilidade do serviço.
 
+O bot tenta publicar uma foto com a legenda `#MangaDLCapa` no tópico antes dos capítulos. O Telegram precisa conseguir acessar a URL da imagem fornecida pela fonte. A falta de capa não impede a entrega. Para obras antigas, use o bot que possui os registros originais de `/obras`. O comando em lote publica mensagens no grupo e respeita os filtros e limites de envio.
+
 ### Comandos
 
 Para escolher uma obra, responda à lista de `/buscar` com `/baixar N`. No tópico da obra, `/baixar` em mensagem nova cria um combo no PC. `/backup` usa a ordem do backup. `/atualizar`, `/enviar` e `/apagar` usam os números de `/obras`.
@@ -150,6 +152,8 @@ Para escolher uma obra, responda à lista de `/buscar` com `/baixar N`. No tópi
 | `/buscar título`, `/buscar título [MANGADEX]` | Pesquisa em várias fontes ou força uma fonte. Exibe até 12 grupos de resultados. |
 | `/baixar 2 3`, `/baixar 2 3 fonte=MANGADEX` | Em resposta à busca, pede até três capítulos pendentes do resultado 2. A fonte indicada precisa constar nas versões encontradas. |
 | `/obras` | Lista obras com tópico, fonte e quantidade de envios registrados. |
+| `/capas 2` | Tenta enviar a capa da obra 2 se ainda não foi registrada. |
+| `/capas pendentes` | Tenta enviar uma foto por tópico visível sem capa registrada no chat atual. |
 | `/atualizar 2 todos` | Pede todos os capítulos pendentes da obra 2 no chat atual. |
 | `/enviar 2 5-5` | Força novo envio da posição 5, mesmo se já foi entregue. Pode duplicar arquivos. |
 | `/apagar 2`, `/apagar 2 tudo` | Tenta excluir as mensagens de arquivo da obra 2, mantendo o tópico. Com `tudo`, também retira do registro os envios cuja exclusão foi confirmada ou que já estavam ausentes. |

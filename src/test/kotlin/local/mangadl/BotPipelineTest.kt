@@ -49,7 +49,7 @@ class BotPipelineTest {
             val ctx = CliMangaLoaderContext()
             val dm = DownloadManager(ctx, folder.newFolder("downloads"))
             val record = JSONObject().put("source", "ASURASCANS").put("id", "19").put("url", base)
-                .put("title", "Fixture").put("publicUrl", base)
+                .put("title", "Fixture").put("publicUrl", base).put("coverUrl","https://example.org/art.jpg")
             val manga = dm.mangaFromJson(record)
             val chapters = (1..4).map { i ->
                 MangaChapter(i.toLong(), "Fixture $i", i.toFloat(), 0, "/$i", null, 0L, null, manga.source)
@@ -75,6 +75,7 @@ class BotPipelineTest {
             val time = AtomicLong(1000)
             val rate = TelegramRate(File(data, "rate.json"), time::get) { time.addAndGet(it) }
             val topics = AtomicInteger()
+            val photos = AtomicInteger()
             val documents = CopyOnWriteArrayList<String>()
             val attempts = AtomicInteger()
             val ids = AtomicInteger()
@@ -85,6 +86,13 @@ class BotPipelineTest {
                 var code = 200
                 when (req.url.pathSegments.last()) {
                     "createForumTopic" -> result.put("message_thread_id", 20 + topics.incrementAndGet())
+                    "sendPhoto" -> {
+                        val json = JSONObject(Buffer().also { req.body!!.writeTo(it) }.readUtf8())
+                        check(json.getInt("message_thread_id") == 21 && json.getLong("chat_id") == -13L)
+                        check(json.getString("photo") == "https://example.org/art.jpg")
+                        check(json.getString("caption").startsWith("#MangaDLCapa"))
+                        photos.incrementAndGet()
+                    }
                     "sendDocument" -> {
                         val parts = (req.body as MultipartBody).parts
                         fun value(i: Int) = Buffer().also { parts[i].body.writeTo(it) }
@@ -122,6 +130,7 @@ class BotPipelineTest {
             check(hits.get() == 5 && ctx.downloadLimits.limited.get() == 1)
             val saved = JSONObject(state.readText()).getJSONObject("topics")
             val top = saved.getJSONObject(saved.keys().next())
+            check(top.getInt("coverMessageId") > 0 && photos.get()==1)
             check(top.getJSONArray("sent").length() == 4 && top.getJSONObject("pending").length() == 0)
             val rows = top.getJSONArray("sent").objects()
             check(rows.map { it.optInt("number") } == listOf(1, 2, 3, 4))

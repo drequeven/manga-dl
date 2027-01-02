@@ -60,6 +60,7 @@ with fetch("tdl.aar", url, "6a8bd4a9c90e800506367d7c7b2cb2115df12b45213a7bd4f0f0
             "super.onCreate(state); dev.g000sha256.tdl.internal.JsonClient.prepare(this);"), encoding="utf8")
         sources.append(out/"Main.java")
         content = manifest.read_text().replace('package="local.mangadl.reader"', 'package="local.mangadl.smoke"')
+        content = content.replace('local.mangadl.reader.updates','local.mangadl.smoke.updates')
         manifest = out/"AndroidManifest.xml"
         manifest.write_text(content.replace('android:name=".Main"', 'android:name="local.mangadl.reader.Main"'))
     run(java/"javac", "-encoding", "UTF-8", "--release", 8, "-cp", sdk,

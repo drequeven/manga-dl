@@ -27,6 +27,7 @@ public class Main extends Activity {
     volatile int generation;
     Future<?> task;
     Covers covers;
+    Updates updates;
     Library db;
     Downloads downloads;
     long fallbackChat;
@@ -36,6 +37,7 @@ public class Main extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         covers = new Covers(this);
+        updates = new Updates(this);
         prefs = getSharedPreferences("reader", MODE_PRIVATE);
         db=new Library(getApplicationContext());
         downloads=new Downloads(this,prefs,db);
@@ -59,6 +61,11 @@ public class Main extends Activity {
         auth();
     }
 
+    @Override protected void onResume() {
+        super.onResume();
+        updates.resume();
+    }
+
     @Override protected void onDestroy() {
         generation++;
         tg.changed = null;
@@ -73,6 +80,7 @@ public class Main extends Activity {
             } catch(InterruptedException ignored) {}
         }).start();
         covers.close();
+        updates.close();
         super.onDestroy();
     }
 
@@ -232,7 +240,7 @@ public class Main extends Activity {
                     "files_directory", new File(getCacheDir(),"td").getPath(),
                     "use_file_database",true,"use_chat_info_database",true,"use_message_database",true,
                     "api_id",id,"api_hash",hash,"system_language_code","pt","device_model",Build.MODEL,
-                    "system_version",Build.VERSION.RELEASE,"application_version","0.4.1");
+                    "system_version",Build.VERSION.RELEASE,"application_version","0.5.0");
             } catch (Telegram.Failure e) {
                 ui(token, () -> status.setText("Não foi possível iniciar. Tente novamente ou confira os dados do aplicativo."));
             }
@@ -317,8 +325,8 @@ public class Main extends Activity {
         }
     }
 
-    void favoriteButton(File file,String key,Chapter c) {
-        Button pin=button(root,"☆  Salvar offline",()->{});
+    void favoriteButton(LinearLayout bar,File file,String key,Chapter c) {
+        Button pin=button(bar,"☆  Salvar offline",()->{});
         String path=file.getName();
         boolean saved=prefs.getBoolean("pin:"+path,false);
         if (saved) pin.setText("★  Favorito offline");
@@ -429,6 +437,10 @@ public class Main extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(box);
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        button(box,"Verificar atualizações  ·  v0.5.0",()->updates.check(true));
+        toggle(box,"Consultar o GitHub diariamente","updates",true);
+        toggle(box,"Leitura vertical • Webtoon","webtoon",true);
+        toggle(box,"Buscar capas no Telegram","artwork",true);
         choose(box,"Limite de temporários","limit",512,new int[]{64,128,256,512,1024,2048,4096,8192}," MiB");
         choose(box,"Limpar após","days",30,new int[]{1,3,7,14,30,60,90,0}," dias");
         toggle(box,"Sincronizar ao abrir","sync",true);
@@ -461,6 +473,7 @@ public class Main extends Activity {
 
     void groups() {
         screen("Minha biblioteca",null);
+        updates.check(false);
         tabs(0);
         Results results = new Results();
         run("Buscando seus grupos…", token -> {
@@ -556,6 +569,8 @@ public class Main extends Activity {
                 discover(chat,title,token,names,gallery);
             }
             ui(token, () -> list.complete = true);
+            if (prefs.getBoolean("artwork",true) && generation==token)
+                gallery.findPhotos(token);
             for (int id : seen) {
                 if (generation!=token) return;
                 String key = chat+"/"+id;
@@ -721,7 +736,17 @@ public class Main extends Activity {
     void read(File file,List<ZipEntry> pages,String key,Chapter c,Runnable previous,Runnable next,boolean more) {
         screen(c.name,previous);
         downloads.active=file.getName();
-        favoriteButton(file,key,c);
+        LinearLayout tools=row();
+        favoriteButton(tools,file,key,c);
+        boolean vertical=prefs.getBoolean("webtoon",true);
+        button(tools,vertical?"Página única":"Webtoon",()->{
+            prefs.edit().putBoolean("webtoon",!vertical).apply();
+            read(file,pages,key,c,previous,next,more);
+        });
+        if (vertical) {
+            new Webtoon(this,file,pages,key,c,next,more);
+            return;
+        }
         String saved = key+"/"+c.message;
         ImageView image = new ImageView(this);
         image.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -757,7 +782,7 @@ public class Main extends Activity {
                             image.setImageBitmap(bitmap);
                             if (n==0) covers.firstPage(key,bitmap);
                             status.setText("Página "+(n+1)+" de "+pages.size());
-                            prefs.edit().putLong(key,c.message).putInt(saved,n).apply();
+                            prefs.edit().putLong(key,c.message).putInt(saved,n).remove(saved+"/strip").apply();
                         });
                     } catch (IOException | RuntimeException e) {
                         ui(request, () -> { image.setImageDrawable(null); status.setText("Imagem indisponível neste aparelho."); });

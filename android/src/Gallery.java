@@ -7,6 +7,7 @@ import android.view.*;
 import android.widget.*;
 import java.util.*;
 import java.util.function.IntConsumer;
+import org.json.*;
 
 final class Gallery extends BaseAdapter {
     private final Main page;
@@ -15,6 +16,52 @@ final class Gallery extends BaseAdapter {
     private final EditText search;
     private final Map<Integer,String> titles = new HashMap<>();
     private final List<Integer> visible = new ArrayList<>();
+    private final Map<Integer,Photo> photos = new HashMap<>();
+    private static class Photo {
+        final long msg;
+        final int file;
+        Photo(long msg,int file) { this.msg=msg; this.file=file; }
+    }
+
+    // One paginated caption search per group instead of requesting each topic's history.
+    void findPhotos(int token) {
+        long cursor=0;
+        Set<Integer> seen=new HashSet<>();
+        try {
+            while (token==page.generation) {
+                JSONObject result=page.tg.call("searchChatMessages","chat_id",chat,"query","#MangaDLCapa",
+                    "from_message_id",cursor,"offset",0,"limit",100);
+                JSONArray batch=result.getJSONArray("messages");
+                Map<Integer,Photo> found=new HashMap<>();
+                for (int i=0;i<batch.length();i++) {
+                    JSONObject msg=batch.getJSONObject(i);
+                    int topic=Main.topicOf(msg);
+                    JSONObject content=msg.getJSONObject("content");
+                    if (topic<=0 || seen.contains(topic) || !"messagePhoto".equals(content.optString("@type")) ||
+                        !content.getJSONObject("caption").optString("text").startsWith("#MangaDLCapa\n")) continue;
+                    JSONArray sizes=content.getJSONObject("photo").getJSONArray("sizes");
+                    int file=0, best=Integer.MAX_VALUE;
+                    for (int j=0;j<sizes.length();j++) {
+                        JSONObject s=sizes.getJSONObject(j);
+                        int side=Math.max(s.optInt("width"),s.optInt("height"));
+                        if (side<=0 || side>1280 || Math.abs(side-320)>=best) continue;
+                        JSONObject candidate=s.getJSONObject("photo");
+                        if (candidate.optLong("size")>2*1024*1024) continue;
+                        file=candidate.getInt("id");
+                        best=Math.abs(side-320);
+                    }
+                    if (file!=0) {
+                        seen.add(topic);
+                        found.put(topic,new Photo(msg.getLong("id"),file));
+                    }
+                }
+                if (!found.isEmpty()) page.ui(token,()->{ photos.putAll(found); notifyDataSetChanged(); });
+                long next=result.optLong("next_from_message_id");
+                if (next<=0 || next==cursor || batch.length()==0) break;
+                cursor=next;
+            }
+        } catch (Exception ignored) { /* Cached CBZ previews remain usable offline. */ }
+    }
 
     Gallery(Main owner,long chat,IntConsumer open) {
         this.page = owner;
@@ -118,6 +165,8 @@ final class Gallery extends BaseAdapter {
         long msg = page.prefs.getLong(key,0);
         card.tag.setText(msg==0 ? "TÓPICO "+id : "▶  Pág. "+(page.prefs.getInt(key+"/"+msg,0)+1));
         page.covers.bind(card.image,key);
+        Photo photo=photos.get(id);
+        if (photo!=null) page.covers.fromTelegram(page,card.image,key,photo.msg,photo.file);
         return card;
     }
 }

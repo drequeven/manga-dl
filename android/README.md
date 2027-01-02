@@ -12,6 +12,10 @@ Versão experimental para Android 8 ou superior. O aparelho conversa diretamente
 
 ## Atualizar sem perder o acesso
 
+A partir da versão 0.5.0, o leitor consulta a última Release pública do GitHub ao abrir a biblioteca, no máximo uma vez por dia. Em **Ajustes**, use **Verificar atualizações** a qualquer momento ou desative a consulta diária. A consulta não envia credenciais do Telegram. O download exige confirmação. O Android pode pedir autorização para instalar aplicativos desta fonte e sempre apresenta a confirmação da instalação.
+
+Para disponibilizar outra versão, publique uma Release estável em `drequeven/manga-dl` com tag como `v0.5.1` e anexe o arquivo `MangaDL.apk` com esse nome exato. Aumente `versionCode` e `versionName` e mantenha o pacote e o certificado do app instalado. O app rejeita APKs com pacote ou assinatura diferente e códigos de versão iguais ou inferiores. Um push de código sozinho não disponibiliza atualizações.
+
 Instale o novo APK sobre a versão anterior e escolha **Atualizar**. Mantenha o app instalado e os dados do Android intactos. O leitor reutiliza o ID e o hash salvos, a sessão da TDLib, o índice e os favoritos. Se o Telegram revogar a sessão, será necessário autenticar novamente. Desinstalar, limpar os dados do app ou escolher **Sair e limpar acesso** remove os dados locais.
 
 ## Biblioteca e configurações
@@ -26,12 +30,13 @@ Instale o novo APK sobre a versão anterior e escolha **Atualizar**. Mantenha o 
 ## Dados e limites
 
 - O app mostra os primeiros resultados enquanto consulta o restante do histórico. A pesquisa considera apenas o que já chegou. Cada tópico tem sua lista, seu progresso e sua fila de pré-carregamento.
-- As prévias usam a primeira página de um capítulo disponível no aparelho. Essa página pode ser diferente da capa oficial. O cache de miniaturas ocupa até 12 MiB, separado dos downloads. As iniciais aparecem até haver uma prévia disponível.
+- O leitor procura fotos com a legenda `#MangaDLCapa` no grupo e baixa miniaturas de tópicos visíveis. A busca pode usar dados móveis e pode ser desligada em Ajustes. Se a capa estiver ausente, o app usa a primeira página local ou as iniciais da obra. O cache de miniaturas ocupa até 12 MiB, separado dos downloads.
 - O histórico da antiga lista geral não é atribuído automaticamente às obras, pois os nomes dos arquivos podem se repetir entre tópicos.
 - A participação no grupo e o histórico visível à conta determinam o que aparece. A listagem inclui arquivos de qualquer participante. Confira a procedência dos arquivos antes de abrir.
 - O app baixa o CBZ completo antes da leitura. Arquivos divididos precisam do padrão `.cbz.part01` e da legenda `Parte 1/3 de ...` usada pelo bot.
 - A sessão, o índice e os capítulos ficam no armazenamento privado do app, sem criptografia adicional do aplicativo. **Sair e limpar acesso** encerra a sessão e remove as cópias locais, inclusive os favoritos e o progresso.
-- O leitor mostra uma página por vez. A conta precisa existir e o login depende dos métodos de confirmação disponibilizados pelo Telegram. Não há cadastro, recuperação de senha ou login via QR nesta versão.
+- No modo **Webtoon**, role verticalmente e toque na imagem para esconder ou exibir os controles. O botão no fim do capítulo passa ao próximo. **Página única** alterna o modo e mantém a página atual. A preferência também fica em Ajustes.
+- A conta precisa existir e o login depende dos métodos de confirmação disponibilizados pelo Telegram. Não há cadastro, recuperação de senha ou login via QR nesta versão.
 
 ## Compilação e teste
 
