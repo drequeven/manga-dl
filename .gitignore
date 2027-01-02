@@ -1,6 +1,7 @@
 # Gradle & Build
 .gradle/
 .kotlin/
+__pycache__/
 build/
 out/
 

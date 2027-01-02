@@ -48,6 +48,30 @@ O catálogo tenta abrir [127.0.0.1:8080](http://127.0.0.1:8080). Se a porta esti
 
 ## Catálogo e leitor
 
+### Pré-carregamento de capítulos
+
+No leitor de mangás, **Pré-carregar próximos 4** vem ativado. Depois que a primeira imagem aparece, o leitor prepara o início dos quatro capítulos seguintes e continua buscando as outras páginas em ordem, uma por vez. Ao passar do capítulo 1 para o 2, ele mantém o que já carregou dos capítulos 3 a 5 e inclui o 6. O rodapé mostra quantos inícios ou capítulos inteiros estão prontos.
+
+Funciona no Telegram, nos CBZ locais e nas fontes online. O navegador mantém até 96 MiB de imagens comprimidas nesse cache temporário. Páginas que não couberem ou falharem serão solicitadas ao abrir o capítulo. Fechar o leitor libera o cache. Para economizar dados, desmarque a opção no rodapé. O navegador guarda a preferência.
+
+### Biblioteca do Telegram
+
+Abra **Telegram** no catálogo para buscar uma obra, selecionar o capítulo e ler as páginas já enviadas ao grupo. O histórico local de `telegram-data/state.json` identifica o dono e o grupo. Com [MTProto](MTProto.md) e o token do bot configurados, o catálogo consulta o grupo ao iniciar e a cada minuto, mesmo com a aba fechada. Ele reúne os CBZ enviados pelo mesmo bot nos tópicos. A primeira consulta pode levar vários minutos. Com o catálogo desligado, os novos envios ficam para a próxima inicialização.
+
+A aba aberta verifica mudanças no índice e no estado local a cada 10 segundos. **Sincronizar grupo** antecipa a consulta ao Telegram. **Atualizar** só recarrega a lista local. Para manter apenas as consultas manuais, defina `MANGA_DL_AUTO_SYNC=0` no `.env` e reinicie o catálogo.
+
+Use **Reindexar tudo** para conferir novamente arquivos antigos removidos ou editados. A sincronização normal começa depois do último ID consultado e retoma uma leitura interrompida. A [documentação do índice](INDEX.md) descreve os limites da recuperação. A fila do receptor continua separada.
+
+- **No PC**, `iniciar-catalogo.bat` reaproveita o caminho de token salvo pelo receptor em `telegram-data/pc-token-path.txt`. Também é possível definir `TELEGRAM_BOT_TOKEN_FILE` diretamente. Use o arquivo de token para ler sem iniciar outro bot. Com o token ausente, a lista continua disponível.
+- **Bot API** baixa apenas as partes necessárias, com até 20 MiB por parte e três arquivos temporários em disco. Um CBZ enviado em uma única mensagem será baixado por inteiro. Os temporários ficam em `telegram-data/reader-cache` e são excluídos no encerramento normal.
+- **[MTProto](MTProto.md)** permite ler trechos de arquivos grandes usando o grupo e a mensagem. Configure `MANGA_DL_API_ID`, `MANGA_DL_API_HASH` e o Python com Telethon. Até três bots adicionais podem ajudar na leitura. O catálogo tenta a Bot API se houver identificadores disponíveis e o acesso por intervalo falhar. Os comandos de envio e o receptor de combos mantêm o fluxo anterior.
+- **Leitor** aceita CBZ ZIP32, sem criptografia, com imagens armazenadas ou comprimidas por deflate, até 16 MiB por página e 4 MiB no diretório central. Os capítulos de pacotes aparecem separados.
+- **[Índice e recuperação](INDEX.md)** explica a importação para SQLite e a retenção das sete últimas cópias diárias locais do estado. Proteja essa pasta e mantenha também uma cópia fora da VM.
+
+#### WebDAV local opcional
+
+Defina uma senha exclusiva em `MANGA_DL_DAV_PASSWORD`, reinicie o catálogo e use um cliente WebDAV em `http://127.0.0.1:8080/dav/`, usuário `manga`. Ajuste a porta conforme a inicialização. O serviço usa autenticação Basic local e fica desligado sem senha. Não o exponha à rede. A pasta plana oferece os CBZ originais em modo somente leitura, com filtro padrão de conteúdo. Cada pacote aparece uma vez e inclui todos os capítulos do arquivo original. O cliente pode consultar a lista, tamanho e intervalos de bytes. Não há suporte a gravação, bloqueio ou alteração de propriedades.
+
 - **Meu Backup** importa o ZIP exportado pelo Futon. Reúne histórico, favoritos, categorias e progresso de leitura. A lista recupera referências às obras. Os capítulos ainda precisam estar disponíveis na fonte.
 - **Catálogo (Fontes)** filtra por idioma e fonte. **Agrupar versões** cruza títulos e nomes alternativos, ignorando acentos e pontuação. Confira a edição no cartão antes de selecionar em lote. **Buscar também por** pesquisa outra grafia conhecida.
 - **Filtro de conteúdo** começa em **Bloquear +18**. A filtragem depende dos dados da fonte e pode falhar. **Só classificação livre** exige `SAFE` explícito e pode ocultar todos os resultados. Trocar o filtro limpa as seleções da página e mantém a fila em andamento.

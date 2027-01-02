@@ -547,6 +547,7 @@
       <button class="tab-btn" data-tab="catalog">Catálogo (Fontes)</button>
       <button class="tab-btn" data-tab="novels">Novels</button>
       <button class="tab-btn" data-tab="library">Baixados <span class="badge" id="libBadge">0</span></button>
+      <button class="tab-btn" data-tab="telegram">Telegram</button>
       <button class="tab-btn" data-tab="downloads">Downloads <span class="badge" id="dlBadge">0</span></button>
       <button class="tab-btn" data-tab="logs">Logs <span class="badge" id="logErrBadge" style="display:none; background:rgba(239,68,68,0.75);">0</span></button>
     </nav>
@@ -656,6 +657,18 @@
       </div>
       <div id="libraryGrid" class="grid"></div>
       <div id="libraryEmpty" class="empty" style="display:none;">Nenhum mangá baixado encontrado ainda na pasta downloads.</div>
+    </section>
+
+    <section id="tab-telegram" class="panel">
+      <div class="toolbar">
+        <input type="search" class="grow" id="telegramSearch" placeholder="Filtrar obras do Telegram..." oninput="renderTelegram()" />
+        <button class="btn btn-primary btn-sm" id="syncForum" onclick="syncForum(true)">Sincronizar grupo</button>
+        <button class="btn btn-secondary btn-sm" id="rebuildForum" onclick="syncForum(true, true)" title="Consultar novamente as mensagens antigas">Reindexar tudo</button>
+        <button class="btn btn-secondary btn-sm" onclick="loadTelegram()">Atualizar</button>
+      </div>
+      <p id="telegramStatus" role="status" style="color:var(--muted); margin:12px 0"></p>
+      <p id="forumProgress" role="status" style="margin:12px 0"></p>
+      <div id="telegramBooks" style="display:grid; gap:8px"></div>
     </section>
 
     <!-- DOWNLOADS TAB -->
@@ -797,6 +810,10 @@
     <div class="reader-bottombar">
       <button class="btn btn-secondary btn-sm" id="readerPrevBtn" onclick="stepReader(-1)">← Cap. Anterior</button>
       <span id="readerPageInfo" style="font-size:13px; color:var(--muted);">Carregando...</span>
+      <label style="display:flex;align-items:center;gap:6px;font-size:13px" title="Preparar até quatro capítulos seguintes em segundo plano">
+        <input type="checkbox" id="readerPreload" checked> Pré-carregar próximos 4
+      </label>
+      <span id="readerPreloadInfo" style="font-size:12px;color:var(--muted)"></span>
       <button class="btn btn-secondary btn-sm" id="readerNextBtn" onclick="stepReader(1)">Próximo Cap. →</button>
     </div>
   </div>
@@ -974,6 +991,8 @@
         document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
         if (btn.dataset.tab === 'novels' && !novelRequest) loadNovels();
         if (btn.dataset.tab === 'library') loadLibrary();
+        if (btn.dataset.tab === 'telegram') { loadTelegram(); syncForum(false); }
+        else clearTimeout(syncTimer);
         if (btn.dataset.tab === 'logs') loadLogs();
       });
     });
@@ -1992,11 +2011,272 @@
     }
 
     // WEB READER
+    let telegramBooks = new Map();
+    const telegramSelections = new Map();
+    let syncTimer;
+    let telegramRevision = null;
+    let telegramLoading = false;
+    async function syncForum(start, rebuild = false) {
+      if (rebuild && !confirm('Consultar todo o histórico do grupo novamente? A leitura pode demorar. O estado do bot será preservado.')) return;
+      clearTimeout(syncTimer);
+      const label = document.getElementById('forumProgress');
+      const buttons = ['syncForum', 'rebuildForum'].map(id => document.getElementById(id));
+      if (start) buttons.forEach(button => button.disabled = true);
+      let running = false;
+      try {
+        const res = await apiFetch('/api/telegram/sync' + (rebuild ? '?rebuild=1' : ''),
+          start ? {method:'POST', headers:{'X-Forum-Sync':'1'}} : {});
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error);
+        running = data.running;
+        label.textContent = (data.automatic ? 'Sincronização automática a cada minuto. ' : '') + data.message;
+        if (telegramRevision !== data.revision && !telegramLoading) loadTelegram(true);
+      } catch (err) { label.textContent = err.message; }
+      buttons.forEach(button => button.disabled = running);
+      clearTimeout(syncTimer);
+      if (document.getElementById('tab-telegram').classList.contains('active')) {
+        syncTimer = setTimeout(() => syncForum(false), running ? 4000 : 10000);
+      }
+    }
+    let readerRequest = 0;
+    async function loadTelegram(background = false) {
+      if (telegramLoading) return;
+      telegramLoading = true;
+      const status = document.getElementById('telegramStatus');
+      if (!background) status.textContent = 'Lendo o histórico do bot…';
+      try {
+        const res = await apiFetch('/api/telegram/library');
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error);
+        const groups = new Map();
+        for (const row of data.chapters) {
+          if (!groups.has(row.group)) groups.set(row.group, []);
+          groups.get(row.group).push(row);
+        }
+        telegramBooks = groups;
+        telegramRevision = data.revision;
+        status.textContent = !groups.size ? 'Nenhum capítulo visível. Confira telegram-data/state.json e o filtro de conteúdo.' :
+          groups.size + ' tópicos · ' + data.chapters.length + ' entradas · ' +
+          (!data.configured ? 'Para ler, configure TELEGRAM_BOT_TOKEN_FILE e reinicie o catálogo.' :
+            data.ranges ? 'MTProto configurado' : 'Bot API · partes acima de 20 MB exigem MTProto');
+        renderTelegram();
+      } catch (err) { status.textContent = err.message; }
+      finally { telegramLoading = false; }
+    }
+
+    function renderTelegram() {
+      const books = document.getElementById('telegramBooks');
+      books.replaceChildren();
+      const query = normalizeName(document.getElementById('telegramSearch').value);
+      for (const rows of telegramBooks.values()) {
+        const book = rows[0];
+        if (!normalizeName(book.title + ' ' + book.source).includes(query)) continue;
+        const line = document.createElement('div');
+        line.className = 'chapter-row';
+        const title = document.createElement('span');
+        title.className = 'ch-title';
+        title.textContent = [book.title, book.source, rows.length + ' cap.'].filter(Boolean).join(' · ');
+        title.title = title.textContent;
+        const select = document.createElement('select');
+        const selected = Math.max(0, rows.findIndex(row => row.id === telegramSelections.get(book.group)));
+        select.setAttribute('aria-label', 'Capítulo de ' + book.title);
+        const read = document.createElement('button');
+        read.className = 'btn btn-primary btn-sm';
+        read.textContent = 'Ler';
+        const populate = () => {
+          select.replaceChildren();
+          rows.forEach((row, i) => select.add(new Option('Cap. ' + row.label + (row.readable ? '' : ' · indisponível'), i)));
+          select.value = String(selected);
+          select.onfocus = null;
+        };
+        select.add(new Option('Cap. ' + rows[selected].label, selected));
+        select.onfocus = populate;
+        select.onchange = () => {
+          const row = rows[Number(select.value)];
+          telegramSelections.set(book.group, row.id);
+          read.disabled = !row.readable;
+        };
+        select.onchange();
+        read.onclick = () => {
+          currentModalManga = {title:book.title};
+          currentChapters = rows.map(row => ({id:row.id, title:'Cap. ' + row.label, telegram:true, readable:row.readable}));
+          openReaderChapter(Number(select.value));
+        };
+        line.append(title, select, read);
+        books.appendChild(line);
+      }
+    }
+
+    // Cache compressed images, not decoded bitmaps. Keep the current chapter and four successors.
+    class ChapterPreload {
+      constructor(loadPages, fetchImage, limit = 96 * 1024 * 1024) {
+        this.loadPages = loadPages;
+        this.fetchImage = fetchImage;
+        this.limit = limit;
+        this.bytes = 0;
+        this.entries = new Map();
+        this.generation = 0;
+      }
+
+      select(chapters, index, enabled) {
+        this.generation++;
+        this.started = false;
+        this.next = [];
+        const keep = new Set();
+        for (let i = index; i < Math.min(chapters.length, index + (enabled ? 5 : 1)); i++) {
+          const chapter = chapters[i];
+          if (i !== index && chapter.readable === false) continue;
+          keep.add(chapter);
+          if (!this.entries.has(chapter)) {
+            this.entries.set(chapter, {chapter, index:i, controller:new AbortController(), images:new Map()});
+          }
+          if (i !== index) this.next.push(this.entries.get(chapter));
+        }
+        for (const [chapter, entry] of this.entries) {
+          if (keep.has(chapter)) continue;
+          entry.controller.abort();
+          for (const {url, size} of entry.images.values()) {
+            URL.revokeObjectURL(url);
+            this.bytes -= size;
+          }
+          this.entries.delete(chapter);
+        }
+        this.current = this.entries.get(chapters[index]);
+      }
+
+      pages(entry) {
+        if (!entry.request) {
+          const following = entry === this.current ? this.next.map(item => item.chapter.id) : [];
+          entry.request = this.loadPages(entry.chapter, entry.index, entry.controller.signal, entry !== this.current, following)
+            .then(data => {
+              entry.data = data;
+              return data;
+            }).catch(err => {
+              entry.request = null;
+              throw err;
+            });
+        }
+        return entry.request;
+      }
+
+      async store(entry, src) {
+        const signal = entry.controller.signal;
+        const res = await this.fetchImage(src, {signal, priority:'low'});
+        if (!res.ok || signal.aborted) return;
+        const blob = await res.blob();
+        if (signal.aborted || !blob.size || this.bytes + blob.size > this.limit ||
+            entry.images.has(src)) return;
+        entry.images.set(src, {url:URL.createObjectURL(blob), size:blob.size});
+        this.bytes += blob.size;
+      }
+
+      async prepare(report) {
+        if (this.started || !this.next.length) return;
+        this.started = true;
+        const generation = this.generation;
+        const next = this.next;
+        const active = () => generation === this.generation;
+        const update = () => {
+          if (!active()) return;
+          const opened = next.filter(e => e.images.has(e.data?.pages?.[0])).length;
+          const full = next.filter(e => e.data?.pages?.length && e.images.size === e.data.pages.length).length;
+          report(opened, full, next.length);
+        };
+        update();
+        // First make quick jumps possible, then fill complete chapters nearest first.
+        for (const first of [true, false]) {
+          for (const entry of next) {
+            if (!active() || this.bytes >= this.limit) return;
+            try {
+              if (!first && !entry.data) continue;
+              const data = await this.pages(entry);
+              if (!active()) return;
+              const pages = data.pages || [];
+              for (const src of first ? pages.slice(0, 1) : pages.slice(1)) {
+                if (!active() || this.bytes >= this.limit) return;
+                if (entry.images.has(src)) continue;
+                if (entry.pending && entry.pendingSrc !== src) {
+                  await entry.pending;
+                  if (!active()) return;
+                }
+                if (!entry.pending) {
+                  entry.pendingSrc = src;
+                  entry.pending = this.store(entry, src).finally(() => { entry.pending = null; });
+                }
+                await entry.pending;
+                if (!entry.images.has(src)) break;
+                update();
+              }
+            } catch (_) {
+              // A failed speculative request must not prevent normal foreground loading.
+            }
+          }
+        }
+        update();
+      }
+
+      show(img, src) {
+        const entry = this.current;
+        const apply = () => {
+          if (entry === this.current) img.src = entry.images.get(src)?.url || src;
+        };
+        if (entry.pending && entry.pendingSrc === src) entry.pending.then(apply, apply);
+        else apply();
+      }
+    }
+
+    async function requestReaderPages(chapter, idx, signal, background, following) {
+      const options = {signal, priority:background ? 'low' : 'high'};
+      const batch = following.length ? '&ahead=' + encodeURIComponent(following.join(',')) : '';
+      const res = chapter.telegram ? await apiFetch('/api/telegram/pages?id=' + encodeURIComponent(chapter.id) + batch, options) :
+        await apiFetch('/api/reader/pages', {
+          ...options, method:'POST', headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({manga:currentModalManga, chapterIndex:idx, chapterId:String(chapter.id),
+            chapterTitle:chapter.title, localFile:chapter.localFile || ''})
+        });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Erro ao carregar páginas');
+      return data;
+    }
+
+    const ahead = new ChapterPreload(requestReaderPages, apiFetch);
+    const preloadSwitch = document.getElementById('readerPreload');
+    const preloadInfo = document.getElementById('readerPreloadInfo');
+    preloadSwitch.checked = localStorage.getItem('readerPreload') !== 'off';
+    preloadSwitch.onchange = () => {
+      localStorage.setItem('readerPreload', preloadSwitch.checked ? 'on' : 'off');
+      ahead.select(currentChapters, readerChapterIdx, preloadSwitch.checked);
+      preloadInfo.textContent = '';
+      if (readerPages.length) prepareNextChapters();
+    };
+
+    function prepareNextChapters() {
+      ahead.prepare((opened, full, total) => {
+        preloadInfo.textContent = opened < total ? 'Início pronto: ' + opened + '/' + total :
+          'Capítulos completos: ' + full + '/' + total;
+      });
+    }
+
+    function readerImage(img, src, first) {
+      if (first) img.fetchPriority = 'high';
+      img.onload = () => { if (first && img.isConnected) prepareNextChapters(); };
+      img.onerror = () => {
+        if (!img.isConnected) return;
+        if (img.src.startsWith('blob:')) img.src = src;
+        else if (first) prepareNextChapters();
+      };
+      ahead.show(img, src);
+    }
+
     async function openReaderChapter(idx) {
       if (!currentChapters.length || idx < 0 || idx >= currentChapters.length) return;
+      const request = ++readerRequest;
+      readerPages = [];
       readerChapterIdx = idx;
       readerSinglePageIdx = 0;
       const chapter = currentChapters[idx];
+      ahead.select(currentChapters, idx, preloadSwitch.checked);
+      preloadInfo.textContent = '';
 
       document.getElementById('readerOverlay').classList.add('open');
       document.getElementById('readerMangaTitle').textContent = currentModalManga.title;
@@ -2017,19 +2297,8 @@
       document.getElementById('readerPageInfo').textContent = 'Carregando...';
 
       try {
-        const res = await apiFetch('/api/reader/pages', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            manga: currentModalManga,
-            chapterIndex: idx,
-            chapterId: String(chapter.id),
-            chapterTitle: chapter.title,
-            localFile: chapter.localFile || ''
-          })
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Erro ao carregar páginas');
+        const data = await ahead.pages(ahead.current);
+        if (request !== readerRequest) return;
 
         readerPages = data.pages || [];
         const badge = document.getElementById('readerSourceBadge');
@@ -2038,11 +2307,11 @@
           badge.textContent = 'LOCAL (CBZ)';
         } else {
           badge.className = 'pill-online';
-          badge.textContent = 'ONLINE';
+          badge.textContent = chapter.telegram ? 'TELEGRAM' : 'ONLINE';
         }
         renderReaderPages();
       } catch (err) {
-        document.getElementById('readerBody').innerHTML = `<div class="empty" style="color:var(--danger)">Erro ao abrir leitor: ${escapeHtml(err.message)}</div>`;
+        if (request === readerRequest) document.getElementById('readerBody').innerHTML = `<div class="empty" style="color:var(--danger)">Erro ao abrir leitor: ${escapeHtml(err.message)}</div>`;
       }
     }
 
@@ -2066,7 +2335,7 @@
 
         const img = document.createElement('img');
         img.className = 'reader-page-img';
-        img.src = readerPages[readerSinglePageIdx];
+        readerImage(img, readerPages[readerSinglePageIdx], true);
         img.onclick = (e) => {
           const rect = img.getBoundingClientRect();
           if (e.clientX < rect.left + rect.width / 2) turnReaderPage(-1);
@@ -2080,7 +2349,7 @@
           const img = document.createElement('img');
           img.className = 'reader-page-img';
           img.loading = i < 4 ? 'eager' : 'lazy';
-          img.src = src;
+          readerImage(img, src, i === 0);
           img.alt = `Página ${i + 1}`;
           body.appendChild(img);
         });
@@ -2118,6 +2387,11 @@
     }
 
     function closeReader() {
+      readerRequest++;
+      ahead.select([], 0, false);
+      readerPages = [];
+      preloadInfo.textContent = '';
+      document.getElementById('readerBody').replaceChildren();
       document.getElementById('readerOverlay').classList.remove('open');
     }
 

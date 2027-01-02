@@ -24,7 +24,7 @@ internal class TelegramFiles(token: String, client: OkHttpClient, private val ra
     private val base = "https://api.telegram.org/file/bot$token/"
     private val http = client.newBuilder().followRedirects(false).build()
 
-    private fun fetch(id: String, output: OutputStream, left: Long): Long {
+    internal fun fetch(id: String, output: OutputStream, left: Long): Long {
         val body = JSONObject().put("file_id", id).toString().toRequestBody("application/json".toMediaType())
         val request = Request.Builder().url("$api/getFile").post(body).build()
         val result = rate.execute(null) {

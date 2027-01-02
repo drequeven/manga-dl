@@ -27,7 +27,8 @@ class WebServer(
             isAdult(JSONObject().put("name", it.name).put("title", it.title)) }.map { it.name }.toSet()
     }
 
-    private fun HttpExchange.mode() = requestHeaders.getFirst("X-Content-Mode") ?: "filtered"
+    private fun HttpExchange.mode() = requestHeaders.getFirst("X-Content-Mode")
+        ?: if (requestURI.path == "/api/telegram/image") parseQuery(requestURI.rawQuery)["mode"] ?: "filtered" else "filtered"
     private fun HttpExchange.hidden(item: JSONObject) = mode() != "all" && (
         item.optString("source") in adultSources || isAdult(item) ||
             (mode() == "strict" && !item.optString("contentRating").equals("SAFE", true))
@@ -62,6 +63,13 @@ class WebServer(
         server.createContext("/api/downloads/retry") { ex -> handleRetryDownload(ex) }
         server.createContext("/api/downloads/remove") { ex -> handleRemoveDownload(ex) }
         server.createContext("/api/library") { ex -> handleLibrary(ex) }
+        server.createContext("/api/telegram/") { ex -> handleTelegram(ex) }
+        System.getenv("MANGA_DL_DAV_PASSWORD")?.takeIf { it.isNotBlank() }?.let { password ->
+            val dav = LibraryDav(password, { telegramLibrary }) { c ->
+                c.source !in adultSources && !isAdult(c.metadata())
+            }
+            server.createContext("/dav", dav::handle)
+        }
         server.createContext("/api/reader/pages") { ex -> handleReaderPages(ex) }
         server.createContext("/api/reader/cbz-image") { ex -> handleCbzImage(ex) }
         server.createContext("/api/proxy-image") { ex -> handleProxyImage(ex) }
@@ -75,6 +83,82 @@ class WebServer(
         }
 
         server.start()
+        forumSync.watch { telegramLibrary.index.refresh() }
+    }
+
+    private val telegramLibrary by lazy {
+        // The parser client has source-specific interceptors and a shared cookie jar.
+        TelegramLibrary(File("telegram-data"), okhttp3.OkHttpClient(), runCatching { telegramToken() }.getOrDefault(""))
+            .also { library -> Runtime.getRuntime().addShutdownHook(Thread { library.close() }) }
+    }
+    private val readerSlots = java.util.concurrent.Semaphore(2, true)
+    private val forumSync = ForumSync().also { sync ->
+        Runtime.getRuntime().addShutdownHook(Thread { sync.close() })
+    }
+
+    private fun handleTelegram(ex: HttpExchange) {
+        if (!ex.localLibraryRequest()) return sendError(ex, 403, "Acesso local apenas.")
+        val params = parseQuery(ex.requestURI.rawQuery)
+        try {
+            val library = telegramLibrary
+            if (ex.requestURI.path == "/api/telegram/sync") {
+                if (ex.requestMethod == "POST" && ex.requestHeaders.getFirst("X-Forum-Sync") == "1") {
+                    if (!library.hasRanges) return sendError(ex, 400, "Configure o MTProto e o token do bot.")
+                    forumSync.start(params["rebuild"] == "1")
+                } else if (ex.requestMethod != "GET") return sendError(ex, 403, "Pedido inválido.")
+                return sendJson(ex, 200, forumSync.status())
+            }
+            if (ex.requestMethod != "GET") return sendError(ex, 405, "Método inválido.")
+            val revision = forumSync.revision()
+            library.index.refresh()
+            if (ex.requestURI.path == "/api/telegram/library") {
+                val rows = JSONArray()
+                for (c in library.index.list()) {
+                    if (ex.hidden(c.metadata())) continue
+                    rows.put(JSONObject().put("id", c.id).put("group", c.group).put("title", c.title)
+                        .put("source", c.source).put("label", c.label)
+                        .put("readable", library.canRead && (library.hasRanges ||
+                            (c.chunk <= 20 * MIB && c.bytes <= c.files.size * 20 * MIB && c.files.all { it.isNotBlank() }))))
+                }
+                return sendJson(ex, 200, JSONObject().put("chapters", rows).put("configured", library.canRead)
+                    .put("ranges", library.hasRanges).put("revision", revision))
+            }
+            val c = library.index.get(params["id"].orEmpty())?.takeUnless { ex.hidden(it.metadata()) }
+                ?: return sendError(ex, 404, "Capítulo indisponível.")
+            if (!library.canRead) return sendError(ex, 503, "Defina TELEGRAM_BOT_TOKEN_FILE no PC.")
+            readerSlots.acquire()
+            try {
+                if (ex.requestURI.path == "/api/telegram/pages" && library.hasRanges && params.containsKey("ahead")) {
+                    val following = params.getValue("ahead").split(',', limit = 5).take(4)
+                        .mapNotNull { library.index.get(it) }
+                        .filter { it.group == c.group && it.chat == c.chat && !ex.hidden(it.metadata()) }
+                    library.prime(c, following)
+                }
+                val archive = library.archive(c)
+                when (ex.requestURI.path) {
+                    "/api/telegram/pages" -> {
+                        val pages = JSONArray()
+                        val mode = ex.mode().takeIf { it == "all" || it == "strict" } ?: "filtered"
+                        repeat(archive.count) { pages.put("/api/telegram/image?id=${c.id}&page=$it&mode=$mode") }
+                        sendJson(ex, 200, JSONObject().put("pages", pages).put("sourceType", "telegram"))
+                    }
+                    "/api/telegram/image" -> {
+                        val i = params["page"]?.toIntOrNull()?.takeIf { it in 0 until archive.count }
+                            ?: return sendError(ex, 400, "Página inválida.")
+                        val bytes = archive.page(i)
+                        val ext = archive.extension(i).let { if (it == "jpg") "jpeg" else it }
+                        ex.responseHeaders.set("Content-Type", "image/$ext")
+                        ex.responseHeaders.set("Cache-Control", "private, no-store")
+                        ex.responseHeaders.set("X-Content-Type-Options", "nosniff")
+                        ex.sendResponseHeaders(200, bytes.size.toLong())
+                        ex.responseBody.use { it.write(bytes) }
+                    }
+                    else -> sendError(ex, 404, "Rota inválida.")
+                }
+            } finally { readerSlots.release() }
+        } catch (_: Exception) {
+            if (ex.responseCode == -1) sendError(ex, 502, "Falha ao ler a biblioteca. Confira o histórico, o acesso do bot e a configuração do MTProto.")
+        } finally { ex.close() }
     }
 
     private fun findAvailablePort(startPort: Int): Int {

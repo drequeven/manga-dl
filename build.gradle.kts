@@ -13,6 +13,7 @@ repositories {
 }
 
 dependencies {
+    implementation("org.xerial:sqlite-jdbc:3.49.1.0")
     testImplementation("junit:junit:4.13.2")
     implementation("com.github.clquwu:kotatsu-parsers-redo:22e1c623c9") {
         exclude(group = "org.json", module = "json")
@@ -89,7 +90,7 @@ tasks.named<Test>("test") {
 }
 
 distributions.named("main") {
-    contents { from("iniciar-receptor.bat", "README.md") }
+    contents { from("iniciar-receptor.bat", "iniciar-catalogo.bat", "README.md", "MTProto.md", "INDEX.md", "SKYLOCKER.md") }
 }
 
 // Shareable distribution and separate opt-in private migration snapshot.
@@ -112,6 +113,7 @@ fun registerVmPackage(taskName: String, filename: String, withState: Boolean) = 
         include("LEIA-ME.md", "instalar-vm.sh")
         into("manga-dl/deploy/vm")
     }
+    from(listOf("MTProto.md", "INDEX.md", "SKYLOCKER.md")) { into("manga-dl") }
     if (withState) from("telegram-data") {
         include("backup-futon.json", "fontes.txt", "state.json", "rate.json")
         into("manga-dl/telegram-data")

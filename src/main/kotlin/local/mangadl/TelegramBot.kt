@@ -99,6 +99,7 @@ class TelegramBot internal constructor(
         synchronized(state) {
             state.put("offset", offset)
             stateFile.writeUtf8Safely { state.write(it) }
+            if (state.has("topics")) snapshotTelegramState(stateFile)
         }
     }
 
